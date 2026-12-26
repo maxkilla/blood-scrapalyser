@@ -31,7 +31,11 @@ pub fn main() -> u8 {
 /// A scan, or fetch's one page.
 priv fn start(o: Options) -> u8
     needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks } {
-    if o.mode is .Fetch { fetch_dump(o) } else { run(o) }
+    match o.mode {
+        .Fetch => fetch_dump(o)
+        .Mcp => serve_mcp(o)
+        _ => run(o)
+    }
 }
 
 priv fn print(text: str) -> u8 needs { std.sys.Stdio } {
@@ -57,6 +61,7 @@ priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
         headers: fetched.headers, cookies: fetched.cookies, html: fetched.html, tree: fetched.tree
         robots: side.robots, sitemap_candidates: side.candidates, sitemaps: side.pages, sitemap_declared_count: side.declared_count
         sitemap_children: side.children, sitemap_child_parents: side.child_parents
+        redirects: fetched.redirects, timing: .Some(scrapalyser.Timing { total_ms: fetched.elapsed_ms, first_byte_ms: fetched.first_byte_ms })
     }
     let report = scrapalyser.scan(input)
     if o.proxy is .Some(p) { report.proxy = .Some(proxy_server(p)) }
@@ -85,7 +90,7 @@ priv fn run(o: Options) -> u8
             items = std.tasks.for_n_bounded(o.urls.len(), o.workers) { i => scan_url(client, o, o.urls[i]) }
         }
     }
-    let code: u8 = if items.any({ i => i is .Error { .. } }) { 1 } else { 0 }
+    let code = exit_code(items, o.fail_if_blocked)
     let output = if o.json { render_json(items) } else { render_text(items) }
     if print(output) != 0 { code = 1 }
     if o.save is .Some(path) {
@@ -108,4 +113,11 @@ priv fn run(o: Options) -> u8
         }
     }
     code
+}
+
+/// 1 when a URL failed; otherwise 3 when asked to fail on a blocked page and one was; otherwise 0.
+pub fn exit_code(items: Vec<OutputItem>, fail_if_blocked: bool) -> u8 {
+    if items.any({ i => i is .Error { .. } }) { return 1 }
+    if fail_if_blocked && items.any({ i => match i { .Report(r) => r.blocked, _ => false } }) { return EXIT_BLOCKED }
+    0
 }

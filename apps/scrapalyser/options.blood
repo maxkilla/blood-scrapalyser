@@ -7,6 +7,7 @@ pub const USAGE: str = """
 Usage: scrapalyser <url> [url...] [options]
        scrapalyser fetch <url> [page options]
        scrapalyser parse <url> [page options] < page.html
+       scrapalyser mcp [--proxy URL] [--timeout SEC] [--user-agent TEXT] [--allow-private-network]
 
 Scan web pages and report what a scraper would run into: antibot protection,
 blocking, technology, JavaScript, API endpoints, embedded data, robots.txt,
@@ -15,6 +16,10 @@ sitemaps, rate limits and login walls.
 fetch prints one page instead of a report. parse does the same with HTML read
 from standard input (up to 100 MiB), using the URL only to resolve links; it
 makes no network requests.
+
+mcp serves scan, search and fetch as tools for the Model Context Protocol, one
+JSON-RPC message a line on standard input and output, so an agent can ask "can
+I scrape this, and how?" before it opens a browser.
 
 Options:
   --json                    print JSON instead of the text report
@@ -28,6 +33,8 @@ Options:
   --save-dir DIR            write one report per URL into DIR
   --user-agent TEXT         User-Agent header (default: a Chrome-like one)
   --allow-private-network   allow private and loopback addresses
+  --fail-if-blocked         exit with status 3 when a page is blocked, so a pipeline can
+                            check that a site can still be scraped
   --version                 print the version
   --help                    print this help
 
@@ -43,13 +50,14 @@ Page options, for fetch and parse:
   JSON and Markdown treat HTTP errors and antibot pages as failures; the other
   formats print the page and warn.
 
-Exit status: 0 on success, 1 on failure, 2 for a command line error.
+Exit status: 0 on success, 1 on failure, 2 for a command line error, 3 when
+--fail-if-blocked is given and a page is blocked (a failure still gives 1).
 
 """
 
 /// What the command does with its URLs.
 @derive(Copy, Eq)
-pub enum Mode { Scan, Fetch, Parse }
+pub enum Mode { Scan, Fetch, Parse, Mcp }
 
 pub struct Options {
     pub mode: Mode = .Scan
@@ -70,7 +78,12 @@ pub struct Options {
     pub save_dir: Option<str> = .None
     pub user_agent: str = ""
     pub allow_private: bool = false
+    /// Exit with [[EXIT_BLOCKED]] when a scanned page is blocked.
+    pub fail_if_blocked: bool = false
 }
+
+/// The exit status for a blocked page under --fail-if-blocked.
+pub const EXIT_BLOCKED: u8 = 3
 
 pub enum Command {
     Help
@@ -94,7 +107,12 @@ priv fn page_only(flag: str) -> bool {
     flag == "--dump" || flag == "--markdown" || flag == "--select" || flag == "--require" || flag == "--output"
 }
 priv fn scan_only(flag: str) -> bool {
-    flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers"
+    flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers" || flag == "--fail-if-blocked"
+}
+
+/// The options the MCP server takes: those that shape every request.
+priv fn mcp_option(flag: str) -> bool {
+    flag == "--proxy" || flag == "--timeout" || flag == "--user-agent" || flag == "--allow-private-network" || flag == "--help" || flag == "--version"
 }
 
 /// Reads the arguments after the program's name. `env_proxy` is `$SCRAPALYSER_PROXY`, used without `--proxy`.
@@ -105,8 +123,11 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
     if !args.is_empty() && (args[0] == "fetch" || args[0] == "parse") {
         o.mode = if args[0] == "fetch" { .Fetch } else { .Parse }
         i = 1
+    } else if !args.is_empty() && args[0] == "mcp" {
+        o.mode = .Mcp
+        i = 1
     }
-    let name = match o.mode { .Scan => "a scan", .Fetch => "fetch", .Parse => "parse" }
+    let name = match o.mode { .Scan => "a scan", .Fetch => "fetch", .Parse => "parse", .Mcp => "mcp" }
     while i < args.len() {
         let arg = args[i].clone()
         i += 1
@@ -141,6 +162,7 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
             }
             if !takes_value(flag) && value.is_some() { fail usage("$flag takes no value") }
             let v = value ?? ""
+            if o.mode is .Mcp && !mcp_option(flag) { fail usage("$flag is not for mcp: its tools take it as an argument") }
             if o.mode is .Scan && page_only(flag) { fail usage("$flag is for fetch and parse") }
             if !(o.mode is .Scan) && scan_only(flag) { fail usage("$flag is not for $name") }
             match flag {
@@ -156,6 +178,7 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                 "--require" => { if v.trim().is_empty() { fail usage("--require needs a CSS selector") }; o.require = .Some(v.clone()) }
                 "--output" => { if v.is_empty() { fail usage("--output needs a file") }; o.output = .Some(v.clone()) }
                 "--allow-private-network" => o.allow_private = true
+                "--fail-if-blocked" => o.fail_if_blocked = true
                 "--proxy" => o.proxy = .Some(v)
                 "--save" => o.save = .Some(v)
                 "--save-dir" => o.save_dir = .Some(v)
@@ -183,8 +206,10 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
         }
         o.urls.push(arg)
     }
-    if o.urls.is_empty() { fail usage("give at least one URL") }
-    if !(o.mode is .Scan) {
+    if o.mode is .Mcp {
+        if !o.urls.is_empty() { fail usage("mcp takes no URL: its tools take one each") }
+    } else if o.urls.is_empty() { fail usage("give at least one URL") }
+    if o.mode is .Fetch || o.mode is .Parse {
         if o.urls.len() > 1 { fail usage("$name takes a single URL") }
         if o.mode is .Parse && o.proxy is .Some(_) { fail usage("--proxy is not for parse, which makes no requests") }
         if o.urls[0] == "-" { fail usage("give the page's URL; parse reads the HTML from standard input") }

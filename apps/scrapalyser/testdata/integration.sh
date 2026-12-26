@@ -16,6 +16,8 @@ base=http://127.0.0.1:8765
 
 out=$("$bin" "$base/old" --allow-private-network)
 echo "$out" | grep -qx "Status: 200" || fail "redirect followed"
+echo "$out" | grep -qx "Final URL: $base/ (1 redirect: 301 $base/old)" || fail "redirect chain: $out"
+echo "$out" | grep -q "^Response time: [0-9]* ms (first byte [0-9]* ms)$" || fail "timing: $out"
 echo "$out" | grep -qx "Technology: Next.js" || fail "technology"
 echo "$out" | grep -qx "API endpoints: https://api.shop.test/v1/items" || fail "api"
 echo "$out" | grep -qx "robots.txt: allowed (crawl-delay: 2.0)" || fail "robots"
@@ -27,6 +29,13 @@ echo "$out" | grep -qx "Blocked: yes (firewall_rule, code 1020, cf-ray 8abc-SJC)
 echo "$out" | grep -qx "Sitemap: blocked by antibot" || fail "blocked sitemap"
 echo "$out" | grep -qx "Antibot: Cloudflare (all: Cloudflare)" || fail "block blamed on the cdn"
 
+# --fail-if-blocked: status 3 on a blocked page, 0 when every page can be scraped.
+set +e
+"$bin" "$base/" "$base/blocked" --allow-private-network --fail-if-blocked >/dev/null; code=$?
+set -e
+[ $code -eq 3 ] || fail "--fail-if-blocked on a blocked page: $code"
+"$bin" "$base/" "$base/cdn" --allow-private-network --fail-if-blocked >/dev/null || fail "--fail-if-blocked on scrapeable pages"
+
 # Behind Cloudflare with nothing challenged: a CDN, not an antibot.
 out=$("$bin" "$base/cdn" --allow-private-network)
 echo "$out" | grep -qx "Antibot: none (all: )" || fail "cdn is not antibot: $out"
@@ -35,6 +44,8 @@ echo "$out" | grep -qx "Strategy: static fetch OK (plain HTML with no protection
 out=$("$bin" "$base/blocked" --allow-private-network --json)
 echo "$out" | python3 -c "import json,sys; v=json.load(sys.stdin)['verdict']; assert v['strategy']=='residential_ip' and v['reasons'], v" || fail "blocked verdict: $out"
 
+out=$("$bin" "$base/account" --allow-private-network --json)
+echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); r=d['redirects']; assert d['final_url'].startswith('$base/login') and r[0]['status']==302 and r[0]['location']==d['final_url'] and d['timing']['total_ms']>=0, d" || fail "login redirect json: $out"
 out=$("$bin" "$base/account" --allow-private-network)
 echo "$out" | grep -qx "Login wall: detected: redirect (login available: true)" || fail "login redirect"
 
@@ -99,6 +110,34 @@ echo "$out" | grep -qx "Search \"brake pads\": ok via form ($base/find?lang=en&q
 echo "$out" | grep -qx "  1. brake pads front - $base/p/1" || fail "search text results: $out"
 out=$("$bin" "$base/" --allow-private-network --json)
 echo "$out" | python3 -c "import json,sys; assert json.load(sys.stdin)['search'] is None" || fail "search null without --search"
+
+# mcp: the same scan, search and fetch as tools over standard input and output.
+mcp_run() { printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"it","version":"1"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"scan\",\"arguments\":{\"url\":\"$base/cdn\"}}}" \
+  "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"url\":\"$base/shop\",\"query\":\"brake pads\"}}}" \
+  "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"fetch\",\"arguments\":{\"url\":\"$base/cdn\",\"format\":\"text\"}}}" \
+  '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"scan","arguments":{}}}' \
+  | "$bin" mcp "$@"; }
+out=$(mcp_run --allow-private-network)
+printf '%s\n' "$out" | python3 -c "
+import json,sys
+m={x['id']:x for x in map(json.loads, sys.stdin.read().splitlines())}
+assert m[1]['result']['serverInfo']['name']=='scrapalyser', m[1]
+assert [t['name'] for t in m[2]['result']['tools']]==['scan','search','fetch'], m[2]
+r=json.loads(m[3]['result']['content'][0]['text']); assert r['verdict']['strategy']=='static_fetch' and r['cdn']==['Cloudflare'] and not r['antibot']['detected'], r
+s=json.loads(m[4]['result']['content'][0]['text']); assert s['search']['outcome']=='ok' and len(s['search']['results'])==2, s
+assert 'Example Domain' in m[5]['result']['content'][0]['text'], m[5]
+assert m[6]['result']['isError'] and 'url is missing' in m[6]['result']['content'][0]['text'], m[6]
+" || fail "mcp tools: $out"
+out=$(mcp_run)
+printf '%s\n' "$out" | python3 -c "
+import json,sys
+m={x['id']:x for x in map(json.loads, sys.stdin.read().splitlines())}
+assert m[3]['result']['isError'] and 'private' in m[3]['result']['content'][0]['text'], m[3]
+" || fail "mcp keeps the private network guard: $out"
 
 # fetch and parse: one page as html, text, links, JSON or Markdown.
 out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --dump links --select main)

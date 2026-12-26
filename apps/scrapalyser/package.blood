@@ -9,6 +9,7 @@ Package {
         Dep { name: "dump" }
         Dep { name: "encoding" }
         Dep { name: "html" }
+        Dep { name: "mcp" }
         Dep { name: "net", caps: [.Clock, .Fs, .Random] }
         Dep { name: "regex" }
         Dep { name: "selectors" }

@@ -15,6 +15,12 @@ priv fn yes_no(b: bool) -> str { if b { "true" } else { "false" } }
 pub fn render_text(r: Report) -> str {
     let lines: Vec<str> = []
     lines.push("URL: ${r.url}")
+    if !r.final_url.is_empty() {
+        let hops: Vec<str> = ["${h.status} ${h.url}" for h in r.redirects]
+        let chain = if hops.is_empty() { "no redirects" } else { "${hops.len()} redirect${if hops.len() == 1 { "" } else { "s" }}: ${std.text.join(hops, ", ")}" }
+        lines.push("Final URL: ${r.final_url} ($chain)")
+    }
+    if r.timing is .Some(t) { lines.push("Response time: ${t.total_ms} ms (first byte ${t.first_byte_ms} ms)") }
     lines.push("Status: ${r.status}")
     if r.verdict is .Some(v) { lines.push("Strategy: ${strategy_label(v.strategy)} (${std.text.join(v.reasons, "; ")})") }
     match r.blocking {
