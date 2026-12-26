@@ -1,0 +1,58 @@
+namespace scrapapp
+
+priv fn run_of(args: Vec<str>) -> Options fails { UsageError, std.NotFound } {
+    let .Run(o) = parse(args, .None, "UA")? else { fail std.NotFound {} }
+    o
+}
+
+priv fn refused(args: Vec<str>) -> bool { (try parse(args, .None, "UA")).is_err() }
+
+test "defaults" {
+    let o = run_of(["https://a.test"])?
+    assert o.urls == ["https://a.test"] && !o.json && o.proxy is .None && o.timeout_s == 30.0 && o.workers == 4
+    assert o.save is .None && o.save_dir is .None && o.user_agent == "UA" && !o.allow_private
+}
+
+test "every option" {
+    let o = run_of(["--json", "https://a.test", "--proxy", "user:pw@proxy.test:3128", "--timeout=12.5", "--workers", "2", "--user-agent", "X", "--allow-private-network", "https://b.test", "--save-dir", "out"])?
+    assert o.json && o.urls == ["https://a.test", "https://b.test"] && o.proxy is .Some("user:pw@proxy.test:3128")
+    assert o.timeout_s == 12.5 && o.workers == 2 && o.user_agent == "X" && o.allow_private && o.save_dir is .Some("out")
+}
+
+test "help and version" {
+    assert parse(["--help"], .None, "UA")? is .Help
+    assert parse(["https://a.test", "--version"], .None, "UA")? is .Version
+}
+
+test "bad command lines are refused" {
+    assert refused([])
+    assert refused(["https://a.test", "--timeout", "0"])
+    assert refused(["https://a.test", "--timeout", "soon"])
+    assert refused(["https://a.test", "--workers", "0"])
+    assert refused(["https://a.test", "--frobnicate"])
+    assert refused(["https://a.test", "--timeout"])
+    assert refused(["https://a.test", "https://b.test", "--save", "x.json"])
+    assert refused(["https://a.test", "--save-dir", "out"])
+    assert refused(["https://a.test", "--save", "a", "--save-dir", "b"])
+    assert refused(["https://a.test", "--proxy", "ftp://proxy.test"])
+    assert refused(["https://a.test", "--json=yes"])
+}
+
+test "the proxy comes from the environment without --proxy" {
+    let .Run(o) = parse(["https://a.test"], .Some("proxy.test:8080"), "UA")? else { fail std.NotFound {} }
+    assert o.proxy is .Some("proxy.test:8080")
+    let .Run(o2) = parse(["https://a.test", "--proxy", "other.test:1"], .Some("proxy.test:8080"), "UA")? else { fail std.NotFound {} }
+    assert o2.proxy is .Some("other.test:1")
+    let refusal = try parse(["https://a.test"], .Some("ftp://user:secret@x"), "UA")
+    match refusal {
+        .Err(e) => assert !e.message.contains("secret")
+        .Ok(_) => assert false
+    }
+}
+
+test "proxy servers lose their login" {
+    assert proxy_server("http://user:secret@proxy.test:3128") == "http://proxy.test:3128"
+    assert proxy_server("proxy.test") == "http://proxy.test:80"
+    assert proxy_server("socks5h://u:p@10.0.0.1:1080") == "socks5h://10.0.0.1:1080"
+    assert hide_password("connect to user:secret@proxy.test failed", .Some("http://user:secret@proxy.test:3128")) == "connect to user:***@proxy.test failed"
+}

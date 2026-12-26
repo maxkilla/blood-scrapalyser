@@ -208,10 +208,10 @@ Tasks 4-9 follow TDD: write fixture tests, run `blood test pkg/scrapalyser`, imp
 
 ### Task 14: Package skeleton and options (`options.blood`)
 
-- [ ] `package.blood`, `options.blood`, `options_tests.blood`.
-- [ ] `Options` struct with `urls`, `json`, `proxy`, `timeout_s`, `workers`, `save`, `save_dir`, `user_agent`, `allow_private`.
-- [ ] `parse(args) -> Command` with `--json`, `--proxy`, `--timeout`, `--workers`, `--save`, `--save-dir`, `--user-agent`, `--allow-private-network`, `--version`, `--help`.
-- [ ] Run tests, commit `feat(scrapalyser): add CLI options and proxy parsing`.
+- [x] `package.blood`, `options.blood`, `options_tests.blood`.
+- [x] `Options` struct with `urls`, `json`, `proxy`, `timeout_s`, `workers`, `save`, `save_dir`, `user_agent`, `allow_private`.
+- [x] `parse(args) -> Command` with `--json`, `--proxy`, `--timeout`, `--workers`, `--save`, `--save-dir`, `--user-agent`, `--allow-private-network`, `--version`, `--help`.
+- [x] Run tests, commit `feat(scrapalyser): add CLI options and proxy parsing`.
 
 ### Task 15: Page fetch (`fetch.blood`)
 
