@@ -40,6 +40,8 @@ From `USAGE`:
 | `--save PATH` | Write the report of a single URL to PATH |
 | `--save-dir DIR` | Write one report per URL into DIR |
 | `--user-agent TEXT` | User-Agent header (default: a Chrome-like one) |
+| `--cookie "name=value"` | A cookie for the site of each URL, for pages behind a login. Repeat it, or join several with `;` |
+| `--cookies FILE` | A browser's cookies, as its JSON export or a cookies.txt; each goes only to its own domain |
 | `--allow-private-network` | Allow private and loopback addresses |
 | `--fail-if-blocked` | Exit with status 3 when a page is blocked, for a CI check that a target can still be scraped |
 | `--version` | Print the version |
@@ -70,7 +72,7 @@ output.
 | `--require CSS` | Fail before printing if no element matches |
 | `--output FILE`, `-o FILE` | Write to a file |
 
-`fetch` also takes `--proxy`, `--timeout`, `--user-agent` and `--allow-private-network`. JSON,
+`fetch` also takes `--proxy`, `--timeout`, `--user-agent`, `--cookie`, `--cookies` and `--allow-private-network`. JSON,
 Markdown and accessibility treat an HTTP error or an antibot page as a failure (exit 1); the other formats print the
 page and warn on standard error. The text, Markdown and JSON code in `pkg/dump` is Vein's, under its
 licence (see `LICENSE-vein` and `NOTICE-vein`).
@@ -79,8 +81,8 @@ licence (see `LICENSE-vein` and `NOTICE-vein`).
 
 `scrapalyser mcp` serves the scanner to an agent over the Model Context Protocol, one JSON-RPC
 message a line on standard input and output, so the agent can ask "can I scrape this, and how?"
-before it spends a browser on a site. It takes `--proxy`, `--timeout`, `--user-agent` and
-`--allow-private-network`, which apply to every call.
+before it spends a browser on a site. It takes `--proxy`, `--timeout`, `--user-agent`, `--cookie`,
+`--cookies` and `--allow-private-network`, which apply to every call.
 
 | Tool | Arguments | Returns |
 |---|---|---|

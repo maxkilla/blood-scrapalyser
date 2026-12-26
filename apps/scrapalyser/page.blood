@@ -35,8 +35,7 @@ pub enum Rendered {
 pub fn fetch_rendered(client: wire.Client, o: Options, url: str) -> Rendered
     needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.Random } {
     let deadline = std.sys.Clock.now() + (o.timeout_s * 1_000_000_000.0).to_u64()
-    let made = try net.CookieJar.new()
-    let .Ok(jar) = made else { return .Failed("cannot make a cookie jar") }
+    let .Some(jar) = jar_for(o, url) else { return .Failed("cannot make a cookie jar") }
     let got = try fetch_page(client, deadline, o, url, mut jar)
     let page = match got {
         .Ok(f) => f

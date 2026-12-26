@@ -32,6 +32,10 @@ Options:
   --save PATH               write the report of a single URL to PATH
   --save-dir DIR            write one report per URL into DIR
   --user-agent TEXT         User-Agent header (default: a Chrome-like one)
+  --cookie "name=value"     a cookie for the site of each URL, for pages behind a login.
+                            Can be repeated, or join several with ;
+  --cookies FILE            a browser's cookies, as its JSON export or a cookies.txt; each
+                            goes only to its own domain
   --allow-private-network   allow private and loopback addresses
   --fail-if-blocked         exit with status 3 when a page is blocked, so a pipeline can
                             check that a site can still be scraped
@@ -49,7 +53,8 @@ Page options, for fetch and parse:
   --select CSS              print only the elements that match
   --require CSS             fail before printing if no element matches
   --output FILE, -o FILE    write to FILE instead of standard output
-  fetch also takes --proxy, --timeout, --user-agent and --allow-private-network.
+  fetch also takes --proxy, --timeout, --user-agent, --cookie, --cookies and
+  --allow-private-network.
   JSON, Markdown and accessibility treat HTTP errors and antibot pages as failures; the other
   formats print the page and warn.
 
@@ -81,6 +86,11 @@ pub struct Options {
     pub save_dir: Option<str> = .None
     pub user_agent: str = ""
     pub allow_private: bool = false
+    /// `--cookie` pairs, sent to the host of each URL.
+    pub cookies: Vec<(str, str)> = []
+    pub cookie_file: Option<str> = .None
+    /// The cookies of `cookie_file`, read by the command before it starts.
+    pub brought: Vec<(net.CookieInfo, bool)> = []
     /// Exit with [[EXIT_BLOCKED]] when a scanned page is blocked.
     pub fail_if_blocked: bool = false
 }
@@ -101,7 +111,7 @@ priv fn usage(message: str) -> UsageError { UsageError { message: message.clone(
 
 /// Options that take a value.
 priv fn takes_value(flag: str) -> bool {
-    flag == "--proxy" || flag == "--timeout" || flag == "--workers" || flag == "--save" || flag == "--save-dir" || flag == "--user-agent" || flag == "--search"
+    flag == "--proxy" || flag == "--timeout" || flag == "--workers" || flag == "--cookie" || flag == "--cookies" || flag == "--save" || flag == "--save-dir" || flag == "--user-agent" || flag == "--search"
         || flag == "--dump" || flag == "--select" || flag == "--require" || flag == "--output"
 }
 
@@ -115,7 +125,7 @@ priv fn scan_only(flag: str) -> bool {
 
 /// The options the MCP server takes: those that shape every request.
 priv fn mcp_option(flag: str) -> bool {
-    flag == "--proxy" || flag == "--timeout" || flag == "--user-agent" || flag == "--allow-private-network" || flag == "--help" || flag == "--version"
+    flag == "--proxy" || flag == "--timeout" || flag == "--user-agent" || flag == "--allow-private-network" || flag == "--cookie" || flag == "--cookies" || flag == "--help" || flag == "--version"
 }
 
 /// Reads the arguments after the program's name. `env_proxy` is `$SCRAPALYSER_PROXY`, used without `--proxy`.
@@ -187,6 +197,11 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                 "--save" => o.save = .Some(v)
                 "--save-dir" => o.save_dir = .Some(v)
                 "--user-agent" => o.user_agent = v
+                "--cookie" => {
+                    let .Some(pairs) = cookie_pairs_of(v) else { fail usage("--cookie takes \"name=value\"") }
+                    for p in pairs { o.cookies.push(p.clone()) }
+                }
+                "--cookies" => { if v.is_empty() { fail usage("--cookies needs a file") }; o.cookie_file = .Some(v.clone()) }
                 "--search" => {
                     if v.trim().is_empty() { fail usage("--search needs some words to search for") }
                     o.search = .Some(v.trim())
@@ -216,6 +231,7 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
     if o.mode is .Fetch || o.mode is .Parse {
         if o.urls.len() > 1 { fail usage("$name takes a single URL") }
         if o.mode is .Parse && o.proxy is .Some(_) { fail usage("--proxy is not for parse, which makes no requests") }
+        if o.mode is .Parse && (!o.cookies.is_empty() || o.cookie_file.is_some()) { fail usage("cookies are not for parse, which makes no requests") }
         if o.urls[0] == "-" { fail usage("give the page's URL; parse reads the HTML from standard input") }
     }
     if o.save.is_some() && o.save_dir.is_some() { fail usage("--save and --save-dir cannot be used together") }
