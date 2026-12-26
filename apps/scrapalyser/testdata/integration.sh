@@ -77,6 +77,32 @@ echo "$out" | grep -qx "  1. brake pads front - $base/p/1" || fail "search text 
 out=$("$bin" "$base/" --allow-private-network --json)
 echo "$out" | python3 -c "import json,sys; assert json.load(sys.stdin)['search'] is None" || fail "search null without --search"
 
+# fetch and parse: one page as html, text, links, JSON or Markdown.
+out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --dump links --select main)
+[ "$out" = "$(printf '%s\n' "$base/p/1" "$base/p/2" "$base/find?q=x&page=2")" ] || fail "fetch links: $out"
+out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --select "main li" --dump text)
+[ "$out" = "$(printf 'pads front\npads rear')" ] || fail "fetch text: $out"
+out=$("$bin" fetch "$base/shop" --allow-private-network --json)
+# printf, not echo: dash's echo turns the \n inside JSON strings into line breaks.
+printf '%s\n' "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['title']=='Parts shop' and d['url']=='$base/shop' and 'Welcome' in d['text'], d" || fail "fetch json: $out"
+out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --markdown --select main)
+echo "$out" | grep -qx "# Results" || fail "fetch markdown heading: $out"
+echo "$out" | grep -q "\[pads front\]($base/p/1)" || fail "fetch markdown link: $out"
+set +e
+"$bin" fetch "$base/shop" --allow-private-network --require table >/dev/null 2>&1; [ $? -eq 1 ] || fail "fetch require exit code"
+"$bin" fetch "$base/blocked" --allow-private-network --markdown >/dev/null 2>&1; [ $? -eq 1 ] || fail "fetch blocked markdown exit code"
+"$bin" fetch "$base/" >/dev/null 2>&1; [ $? -eq 1 ] || fail "fetch private address allowed without the flag"
+set -e
+"$bin" fetch "$base/blocked" --allow-private-network --dump text 2>/dev/null | grep -q "1020" || fail "fetch blocked page as text"
+dir=$(mktemp -d)
+"$bin" fetch "$base/robots.txt" --allow-private-network -o "$dir/robots.txt"
+grep -q "Crawl-delay: 2" "$dir/robots.txt" || fail "fetch output file"
+rm -rf "$dir"
+out=$(printf '<base href="https://other.test/x/"><h1>Saved</h1><a href="y">Y</a>' | "$bin" parse https://saved.test/ --require h1 --dump links)
+[ "$out" = "https://other.test/x/y" ] || fail "parse links: $out"
+out=$(printf '<h1>Saved</h1>' | "$bin" parse https://saved.test/ --select h1 --dump text)
+[ "$out" = "Saved" ] || fail "parse text: $out"
+
 set +e
 "$bin" --workers 0 x >/dev/null 2>&1; [ $? -eq 2 ] || fail "usage exit code"
 "$bin" "$base/" --allow-private-network --timeout 0.000001 >/dev/null; [ $? -eq 1 ] || fail "timeout exit code"

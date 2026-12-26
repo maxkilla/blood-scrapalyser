@@ -1,0 +1,149 @@
+/// Printing a page the way Vein's `fetch` and `parse` do: as HTML, text, `textContent`, links, JSON or
+/// Markdown, all of it or only what CSS selectors match. Rewritten from Vein's `apps/vein/vein.blood`.
+namespace dump
+
+/// What to print of a page.
+@derive(Copy, Eq)
+pub enum Dump { Html, Text, Content, Links, Json, Markdown }
+
+/// The name of a [[Dump]] on the command line, or `.None`.
+pub fn dump_named(name: str) -> Option<Dump> {
+    match std.text.ascii_lower_str(name.trim()) {
+        "html" => .Some(.Html)
+        "text" => .Some(.Text)
+        "content" => .Some(.Content)
+        "links" => .Some(.Links)
+        "json" => .Some(.Json)
+        "markdown" | "md" => .Some(.Markdown)
+        _ => .None
+    }
+}
+
+/// Whether a dump reads the page as a reader would, so an error page or a verification page is a failure.
+pub fn reads_page(d: Dump) -> bool { d is .Json | .Markdown }
+
+/// A page that cannot be printed as asked. The message is for people.
+pub struct Error { pub message: str }
+
+priv fn dump_error(message: str) -> Error { Error { message: message.clone() } }
+
+/// What to print and of which part.
+pub struct Options {
+    pub dump: Dump = .Html
+    /// Print only what matches.
+    pub select: Option<str> = .None
+    /// Fail when nothing matches, before printing anything.
+    pub require: Option<str> = .None
+}
+
+/// Longer addresses are left out.
+priv const MAX_ADDRESS: u64 = 8_000
+
+/// Whether to parse it. Without a type, it is HTML until something says otherwise.
+pub fn is_html(content_type: Option<str>) -> bool {
+    let .Some(text) = content_type else { return true }
+    let kind = text[..text.find_byte_in(0, text.len(), ';')].trim()
+    kind.is_empty() || kind.eq_ignore_ascii_case("text/html") || kind.eq_ignore_ascii_case("application/xhtml+xml")
+}
+
+priv const LINK: str = "a[href], area[href]"
+
+priv fn href_of(t: dom.DomTree, id: dom.NodeId) -> str {
+    let .Some(node) = t.node(id) else { return "" }
+    match node.get_attribute("href") { .Some(v) => v.trim(), .None => "" }
+}
+
+/// What relative links on the page start from: its first `<base href>`, or its own address. A page can put a
+/// very long base in front of every link, so such a base does not count.
+priv fn document_base(t: dom.DomTree, address: std.url.Url) -> std.url.Url {
+    if (try selectors.query_selector(t, "base[href]")) is .Ok(.Some(id)) {
+        if (try address.resolve(href_of(t, id))) is .Ok(b) && b.text.len() <= MAX_ADDRESS { return b.clone() }
+    }
+    address.clone()
+}
+
+/// The targets of the links in and below `root`, one a line, in the order of the page.
+priv fn links_below(t: dom.DomTree, root: dom.NodeId, base: std.url.Url) -> str fails { selectors.SelectorError } {
+    let out: str = ""
+    let targets: Vec<dom.NodeId> = if selectors.matches_selector(t, root, LINK)? { [root] } else { [] }
+    for id in selectors.query_selector_all_from(t, root, LINK)? { targets.push(id) }
+    for id in targets {
+        // What does not parse leads nowhere in a browser either.
+        if (try base.resolve(href_of(t, id))) is .Ok(to) { out.push("${to.text}\n") }
+    }
+    out
+}
+
+/// The page's title on one line, or "".
+pub fn title_of(t: dom.DomTree) -> str {
+    let .Ok(found) = try selectors.query_selector_all(t, "title") else { return "" }
+    for id in found {
+        // An SVG picture has titles too.
+        if t.node(id) is .Some(node) && node.is_html("title") { return single_line(t.text_content(id)) }
+    }
+    ""
+}
+
+/// The page's body, decoded by its content type, printed as `o` asks. `url` resolves relative links.
+pub fn render_page(body: [u8], content_type: Option<str>, url: std.url.Url, o: Options) -> str fails { Error } {
+    if o.dump is .Json && !url.userinfo.is_empty() { fail dump_error("JSON output needs a URL without credentials") }
+    // A browser shows anything else than HTML as it is.
+    if !is_html(content_type) {
+        if o.require is .Some(_) { fail dump_error("--require needs an HTML page") }
+        let raw = encoding.decode_non_html(body, content_type)
+        if o.dump is .Json {
+            if (try std.json.Value.parse(raw)) is .Ok(_) { return "$raw\n" }
+            return json_line(DocumentText { title: "", text: raw })
+        }
+        return raw
+    }
+    render_tree(html.parse_html(encoding.decode_response(body, content_type)), url, o)?
+}
+
+/// A parsed page printed as `o` asks.
+pub fn render_tree(t: dom.DomTree, url: std.url.Url, o: Options) -> str fails { Error } {
+    if o.require is .Some(css) {
+        match try selectors.query_selector(t, css) {
+            .Err(_) => fail dump_error("--require has no valid selector")
+            .Ok(.None) => fail dump_error("--require matched no elements: $css")
+            .Ok(.Some(_)) => ()
+        }
+    }
+    let roots: Vec<dom.NodeId> = match o.select {
+        .Some(css) => selectors.query_selector_all(t, css) catch { selectors.SelectorError { .. } => fail dump_error("--select has no valid selector") }
+        .None => [t.document()]
+    }
+    let base = if o.dump is .Links | .Markdown | .Json { document_base(t, url) } else { url.clone() }
+    // This looks at the whole document, also when only a part of it will be printed.
+    if reads_page(o.dump) && (try selectors.query_selector(t, "#challenge-form")) is .Ok(.Some(_)) {
+        fail dump_error("the response is a verification page")
+    }
+    if o.dump is .Json { return json_line(TitledPage { title: title_of(t), data: page_data(t, roots, url.text, base) }) }
+    let out: str = ""
+    for id in roots {
+        match o.dump {
+            .Html => out.push(if o.select is .Some(_) { t.outer_html(id) } else { t.inner_html(id) })
+            .Text => out.push(visible_text(t, id))
+            .Content => out.push(t.text_content(id))
+            .Links => out.push(links_below(t, id, base) catch { selectors.SelectorError { .. } => fail dump_error("cannot read the links") })
+            .Markdown => if !is_below_hidden(t, id) { out.push(markdown(t, id, base)) }
+            .Json => ()
+        }
+        if !out.is_empty() && !out.ends_with("\n") { out.push("\n") }
+    }
+    out
+}
+
+/// A walk over one page visits at most this many nodes.
+priv const MAX_STEPS: u64 = 100_000_000
+
+/// The first `count` characters.
+priv fn first_chars(text: str, count: u64) -> str {
+    if text.len() <= count { return text.clone() }
+    let at: u64 = 0
+    for _ in 0..count {
+        if at >= text.len() { break }
+        at += std.text.decode_char(text, at).len
+    }
+    text[..at].clone()
+}

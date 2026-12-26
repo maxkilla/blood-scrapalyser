@@ -9,22 +9,29 @@ pub fn main() -> u8 {
             .Ok(.Help) => print(USAGE)
             .Ok(.Version) => print("scrapalyser $VERSION\n")
             .Ok(.Run(asked)) => {
+                if asked.mode is .Parse { return parse_dump(asked) }
                 let o = asked.clone()
                 if ssrf.env_allows_private_network() { o.allow_private = true }
                 // When a proxy is used, the GuardedProxy layer protects targets while
                 // allowing the proxy's own host to be private. Without a proxy or with
                 // --allow-private-network, use the normal Guarded layer.
                 if o.allow_private {
-                    provide { wire.Services, wire.Resolver.System } { run(o) }
+                    provide { wire.Services, wire.Resolver.System } { start(o) }
                 } else {
                     match o.proxy {
-                        .Some(p) => match try wire.Proxy.parse(p) { .Ok(px) => provide { wire.Services, GuardedProxy(px.host) } { run(o) }, .Err(_) => provide { wire.Services, Guarded } { run(o) } },
-                        .None => provide { wire.Services, Guarded } { run(o) }
+                        .Some(p) => match try wire.Proxy.parse(p) { .Ok(px) => provide { wire.Services, GuardedProxy(px.host) } { start(o) }, .Err(_) => provide { wire.Services, Guarded } { start(o) } },
+                        .None => provide { wire.Services, Guarded } { start(o) }
                     }
                 }
             }
         }
     }
+}
+
+/// A scan, or fetch's one page.
+priv fn start(o: Options) -> u8
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks } {
+    if o.mode is .Fetch { fetch_dump(o) } else { run(o) }
 }
 
 priv fn print(text: str) -> u8 needs { std.sys.Stdio } {

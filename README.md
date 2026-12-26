@@ -21,7 +21,9 @@ blood build scrapapp.main -o /tmp/scrapalyser
 ## Usage
 
 ```bash
-/tmp/scrapalyser <url> [url...] [options]
+/tmp/scrapalyser <url> [url...] [options]            # scan and report
+/tmp/scrapalyser fetch <url> [page options]           # print one page
+/tmp/scrapalyser parse <url> [page options] < page.html
 ```
 
 ## Flags
@@ -41,6 +43,35 @@ From `USAGE`:
 | `--allow-private-network` | Allow private and loopback addresses |
 | `--version` | Print the version |
 | `--help` | Print this help |
+
+## Printing a page: fetch and parse
+
+`fetch` and `parse` do what [Vein](https://github.com/ferdiunal/vein)'s commands of the same names do,
+without Vein's Chrome rendering: `fetch` gets one page with scrapalyser's client (browser headers,
+cookies, redirects, the private-network guard and `--proxy`), and `parse` reads HTML from standard
+input (up to 100 MiB) and uses the URL only to resolve links. Either prints the page to standard
+output.
+
+```bash
+/tmp/scrapalyser fetch https://example.com --dump text
+/tmp/scrapalyser fetch https://shop.example/search?q=pads --select 'main a' --dump links
+/tmp/scrapalyser fetch https://shop.example/ --json            # title, text, headings, links, images, meta, JSON-LD, tables
+/tmp/scrapalyser parse https://shop.example/ --require h1 --markdown < page.html
+```
+
+| Page option | What it does |
+|---|---|
+| `--dump html\|text\|content\|links\|json\|markdown` | Parsed HTML (default), visible text, DOM `textContent`, links, JSON or Markdown |
+| `--json` | The page as one JSON value. Same as `--dump json` |
+| `--markdown` | Markdown. Same as `--dump markdown` |
+| `--select CSS` | Print only the elements that match |
+| `--require CSS` | Fail before printing if no element matches |
+| `--output FILE`, `-o FILE` | Write to a file |
+
+`fetch` also takes `--proxy`, `--timeout`, `--user-agent` and `--allow-private-network`. JSON and
+Markdown treat an HTTP error or an antibot page as a failure (exit 1); the other formats print the
+page and warn on standard error. The text, Markdown and JSON code in `pkg/dump` is Vein's, under its
+licence (see `LICENSE-vein` and `NOTICE-vein`).
 
 ## Searching a site (for agents)
 
@@ -83,8 +114,8 @@ The exit code stays 0 when the page was scanned; read `search.outcome` for the s
 
 ```bash
 blood check
-blood lint pkg/scrapalyser apps/scrapalyser
+blood lint pkg/scrapalyser pkg/suffix pkg/dump apps/scrapalyser
 blood lint --dead --entry scrapapp.main pkg/scrapalyser apps/scrapalyser
-blood test pkg/scrapalyser apps/scrapalyser
+blood test pkg/scrapalyser pkg/suffix pkg/dump apps/scrapalyser
 sh apps/scrapalyser/testdata/integration.sh
 ```

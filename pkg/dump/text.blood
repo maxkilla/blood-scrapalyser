@@ -1,0 +1,217 @@
+/// The text of a page as a reader sees it.
+namespace dump
+
+priv struct Text {
+    out: str = ""
+    /// Line breaks and a space that count only when more text follows.
+    breaks: u64 = 0
+    space: bool = false
+    /// How many `<pre>` elements are open. White space counts there.
+    pre: u64 = 0
+}
+
+/// The text below `root`: one line a block, white space as a browser collapses it, and nothing from
+/// scripts, styles and hidden elements. Style sheets are not read, so what only they hide is still here.
+pub fn visible_text(t: dom.DomTree, root: dom.NodeId) -> str {
+    let steps = std.u64.MAX
+    read_text(t, root, mut steps, .All)
+}
+
+/// A nested table gets its own rows in JSON. Do not repeat them in every enclosing cell.
+priv fn visible_text_below(t: dom.DomTree, root: dom.NodeId, skip_tables: bool) -> str {
+    let steps = std.u64.MAX
+    read_text(t, root, mut steps, if skip_tables { .NoTables } else { .All })
+}
+
+/// What to read of the text below an element.
+@derive(Copy, Eq)
+priv enum Reading {
+    All
+    /// Without the tables in it.
+    NoTables
+    /// With what a style sheet keeps off the screen.
+    OffScreen
+    /// Without what a select or a text field holds, but with the `alt` of images.
+    Name
+}
+
+/// Like [[visible_text]], for as many nodes and bytes of text as `steps` has left. It ends early when that
+/// reaches zero.
+priv fn read_text(t: dom.DomTree, root: dom.NodeId, mut steps: u64, reading: Reading) -> str {
+    let text = Text {}
+    // Each node comes up twice: before its children, and after them. A page can nest deeper than a call
+    // stack goes, so the stack is a list.
+    let todo: Vec<(dom.NodeId, bool)> = [(root, false)]
+    while todo.len() > 0 {
+        let .Ok((id, is_done)) = try todo.pop() else { break }
+        if steps == 0 { break }
+        steps -= 1
+        let .Some(node) = t.node(id) else { continue }
+        // One child brings the next, so that a budget holds for elements with many of them.
+        if !is_done && id != root && node.next_sibling is .Some(next) { todo.push((next, false)) }
+        if node.data is .Text(s) {
+            let end = if s.len() <= steps { s.len() } else { s.floor_char_boundary(steps) }
+            text.push(s[..end])
+            steps -= std.num.min(steps, s.len())
+            continue
+        }
+        let name: str = match node.as_element() { .Some(q) => q.local.clone(), .None => "" }
+        if !is_done && is_left_out(node, name) { continue }
+        if !is_done && reading != .OffScreen && is_off_screen(node) { continue }
+        if !is_done && id != root && is_second_copy(t, node, root, mut steps) { continue }
+        if reading is .NoTables && name == "table" { text.break_lines(1); continue }
+        if reading is .Name && !is_done {
+            if id != root && (name == "select" || name == "textarea") { continue }
+            if name == "img" && node.get_attribute("alt") is .Some(alt) { text.push(first_chars(alt.to_owned(), 256)) }
+        }
+        text.break_lines(breaks_around(name))
+        if name == "pre" { text.pre = if is_done { text.pre - 1 } else { text.pre + 1 } }
+        if is_done {
+            // Cells of one row stay on one line.
+            if name == "td" || name == "th" { text.space = true }
+            continue
+        }
+        if name == "br" { text.out.push("\n"); text.space = false }
+        todo.push((id, true))
+        if node.first_child is .Some(child) { todo.push((child, false)) }
+    }
+    text.out
+}
+
+priv fn Text.break_lines(mut t: Text, count: u64) { t.breaks = std.num.max(t.breaks, count) }
+
+priv fn Text.push(mut t: Text, s: str) {
+    if t.pre > 0 {
+        if s.is_empty() { return }
+        t.settle()
+        t.out.push(s)
+        return
+    }
+    let at: u64 = 0
+    while at < s.len() {
+        let start = at
+        while at < s.len() && !std.text.is_ascii_space(s.byte(at)) { at += 1 }
+        if at > start {
+            t.settle()
+            t.out.push(s[start..at])
+        }
+        if at < s.len() { t.space = true }
+        at += 1
+    }
+}
+
+/// Writes the breaks or the space that were waiting for more text.
+priv fn Text.settle(mut t: Text) {
+    if !t.out.is_empty() {
+        if t.breaks > 0 {
+            for _ in 0..t.breaks { t.out.push("\n") }
+        } else if t.space && !t.out.ends_with("\n") {
+            t.out.push(" ")
+        }
+    }
+    t.breaks = 0
+    t.space = false
+}
+
+priv fn single_line(text: str) -> str {
+    std.text.join(std.text.split_whitespace(text), " ")
+}
+
+/// `vein-browser.py` marks what a style sheet keeps off the screen. Its text is not printed, but pictures
+/// and metadata there still count.
+priv fn is_off_screen(n: dom.Node) -> bool { n.get_attribute("data-vein-off-screen") is .Some(_) }
+
+priv fn is_hidden(n: dom.Node) -> bool { n.get_attribute("hidden") is .Some(_) || is_off_screen(n) }
+
+priv fn attribute_count(n: dom.Node) -> u64 { match n.attrs() { .Some(all) => all.len(), .None => 0 } }
+
+priv fn is_for_eyes_only(n: dom.Node) -> bool {
+    match n.get_attribute("aria-hidden") { .Some(value) => value == "true", .None => false }
+}
+
+/// Some pages write a number for screen readers and right after it once more for the eyes, with `aria-hidden`.
+/// Only the same text counts: many pages put `aria-hidden` on the only copy. What is outside `root` or in
+/// another link does not count. The limits are small, and what is read here takes from `steps`, so that a page
+/// cannot make this slow.
+priv fn is_second_copy(t: dom.DomTree, node: dom.Node, root: dom.NodeId, mut steps: u64) -> bool {
+    if !is_for_eyes_only(node) { return false }
+    let .Some(own) = short_text(t, node, mut steps) else { return false }
+    if own.is_empty() { return false }
+    let at = node.prev_sibling
+    let parent = node.parent
+    for _ in 0..16 {
+        if at is .Some(id) {
+            steps -= std.num.min(steps, 1)
+            let .Some(n) = t.node(id) else { return false }
+            if n.as_element() is .Some(q) {
+                if q.local == "br" { return false }
+                if !is_unseen(q.local) {
+                    let .Some(first) = short_text(t, n, mut steps) else { return false }
+                    if !first.is_empty() {
+                        if first != own { return false }
+                        steps -= std.num.min(steps, attribute_count(n))
+                        return !is_hidden(n) && !is_for_eyes_only(n)
+                    }
+                }
+            } else if n.data is .Text(s) && !s.trim().is_empty() { return false }
+            at = n.prev_sibling
+            continue
+        }
+        // What comes before the element around it counts too, as long as that is on the same line.
+        let .Some(p) = parent else { return false }
+        if p == root { return false }
+        let .Some(around) = t.node(p) else { return false }
+        let .Some(q) = around.as_element() else { return false }
+        if breaks_around(q.local) > 0 || q.local == "td" || q.local == "th" || q.local == "a" { return false }
+        at = around.prev_sibling
+        parent = around.parent
+    }
+    false
+}
+
+/// The text of `node` without any white space, unless it is long or has a link.
+priv fn short_text(t: dom.DomTree, node: dom.Node, mut steps: u64) -> Option<str> {
+    if node.is_html("a") { return .None }
+    let root = node.id
+    let out: str = ""
+    let at = t.next_in_subtree(root, root)
+    for _ in 0..16 {
+        let .Some(id) = at else { return .Some(out) }
+        let .Some(n) = t.node(id) else { return .None }
+        if steps == 0 { return .None }
+        steps -= std.num.min(steps, 1 + attribute_count(n))
+        if n.is_html("a") { return .None }
+        if n.as_element() is .Some(q) && (is_unseen(q.local) || is_hidden(n)) {
+            at = t.next_after_subtree(root, id)
+            continue
+        }
+        if n.data is .Text(s) {
+            if s.len() > 256 { return .None }
+            let own: str = s.clone()
+            out.push(single_line(own.replace("\u{a0}", " ")).replace(" ", ""))
+        }
+        at = t.next_in_subtree(root, id)
+    }
+    .None
+}
+
+/// Whether a reader sees neither the element nor what is in it.
+priv fn is_left_out(node: dom.Node, name: str) -> bool { is_unseen(name) || node.get_attribute("hidden") is .Some(_) }
+
+priv fn is_unseen(name: str) -> bool {
+    match name {
+        "head" | "script" | "style" | "noscript" | "template" | "svg" | "iframe" | "object" | "video" | "audio" | "canvas" => true
+        _ => false
+    }
+}
+
+/// How many line breaks set an element apart from the text around it.
+priv fn breaks_around(name: str) -> u64 {
+    match name {
+        "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "dl" | "pre" | "blockquote" | "table" | "figure" => 2
+        "address" | "article" | "aside" | "body" | "caption" | "dd" | "details" | "dialog" | "div" | "dt" | "fieldset"
+            | "figcaption" | "footer" | "form" | "header" | "hr" | "html" | "legend" | "li" | "main" | "menu" | "nav"
+            | "option" | "search" | "section" | "summary" | "tr" => 1
+        _ => 0
+    }
+}

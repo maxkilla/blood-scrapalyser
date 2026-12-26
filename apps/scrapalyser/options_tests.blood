@@ -71,3 +71,25 @@ test "search takes the words to look for" {
     assert refused(["https://a.test", "--search", "  "])
     assert refused(["https://a.test", "--search"])
 }
+
+test "fetch and parse take page options" {
+    let f = run_of(["fetch", "https://a.test", "--dump", "links", "--select", "main a", "--require", "main", "-o", "out.txt", "--timeout", "5"])?
+    assert f.mode is .Fetch && f.urls == ["https://a.test"] && f.dump is .Links
+    assert f.select is .Some("main a") && f.require is .Some("main") && f.output is .Some("out.txt") && f.timeout_s == 5.0
+    assert run_of(["fetch", "https://a.test", "--json"])?.dump is .Json
+    assert run_of(["parse", "https://a.test", "--markdown"])?.dump is .Markdown
+    assert run_of(["parse", "https://a.test"])?.mode is .Parse
+    assert run_of(["https://a.test"])?.mode is .Scan
+}
+
+test "page options and scan options stay apart" {
+    assert refused(["https://a.test", "--dump", "text"])
+    assert refused(["https://a.test", "--select", "h1"])
+    assert refused(["fetch", "https://a.test", "--search", "x"])
+    assert refused(["fetch", "https://a.test", "--save", "x"])
+    assert refused(["fetch", "https://a.test", "https://b.test"])
+    assert refused(["fetch", "https://a.test", "--dump", "pdf"])
+    assert refused(["parse", "https://a.test", "--proxy", "proxy.test:3128"])
+    assert refused(["parse", "-"])
+    assert refused(["fetch"])
+}

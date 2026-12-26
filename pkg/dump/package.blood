@@ -1,0 +1,11 @@
+/// A page as HTML, text, links, JSON or Markdown, narrowed by CSS selectors. Taken from Vein's command line.
+Package {
+    name: "dump"
+    caps: []
+    deps: [
+        Dep { name: "dom" }
+        Dep { name: "encoding" }
+        Dep { name: "html" }
+        Dep { name: "selectors" }
+    ]
+}

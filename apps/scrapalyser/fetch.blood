@@ -126,6 +126,9 @@ pub struct Fetched {
     pub cookies: Vec<(str, str)>
     pub html: str
     pub tree: dom.DomTree
+    /// The body as it came, decompressed, for fetch's non-HTML answers.
+    pub body: Vec<u8>
+    pub content_type: Option<str>
 }
 
 /// Nanoseconds left before `deadline_ns`, never negative.
@@ -231,11 +234,12 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
                         fail fetch_error(hide_password("${url.host}: ${e.message}", o.proxy))
                     }
                     let headers = collect_headers(answer.headers)
-                    let text = encoding.decode_response(body, answer.headers.get("content-type"))
+                    let content_type = answer.headers.get("content-type")
+                    let text = encoding.decode_response(body, content_type)
                     let cookies = cookie_pairs(jar)
                     return Fetched {
                         url: url_text.clone(), final_url: url.clone(), status: answer.status
-                        headers, cookies, tree: html.parse_html(text), html: text
+                        headers, cookies, tree: html.parse_html(text), html: text, body, content_type
                     }
                 }
             }

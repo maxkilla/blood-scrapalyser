@@ -5,10 +5,16 @@ pub const VERSION: str = "0.1.0"
 
 pub const USAGE: str = """
 Usage: scrapalyser <url> [url...] [options]
+       scrapalyser fetch <url> [page options]
+       scrapalyser parse <url> [page options] < page.html
 
 Scan web pages and report what a scraper would run into: antibot protection,
 blocking, technology, JavaScript, API endpoints, embedded data, robots.txt,
 sitemaps, rate limits and login walls.
+
+fetch prints one page instead of a report. parse does the same with HTML read
+from standard input (up to 100 MiB), using the URL only to resolve links; it
+makes no network requests.
 
 Options:
   --json                    print JSON instead of the text report
@@ -25,10 +31,34 @@ Options:
   --version                 print the version
   --help                    print this help
 
+Page options, for fetch and parse:
+  --dump FORMAT             html (default), text, content, links, json or markdown
+  --json                    the page as one JSON value: title, text, headings, links,
+                            images, meta, JSON-LD and tables. Same as --dump json
+  --markdown                the page as Markdown. Same as --dump markdown
+  --select CSS              print only the elements that match
+  --require CSS             fail before printing if no element matches
+  --output FILE, -o FILE    write to FILE instead of standard output
+  fetch also takes --proxy, --timeout, --user-agent and --allow-private-network.
+  JSON and Markdown treat HTTP errors and antibot pages as failures; the other
+  formats print the page and warn.
+
+Exit status: 0 on success, 1 on failure, 2 for a command line error.
+
 """
 
+/// What the command does with its URLs.
+@derive(Copy, Eq)
+pub enum Mode { Scan, Fetch, Parse }
+
 pub struct Options {
+    pub mode: Mode = .Scan
     pub urls: Vec<str> = []
+    /// For fetch and parse: what to print, of which part, and where.
+    pub dump: dump.Dump = .Html
+    pub select: Option<str> = .None
+    pub require: Option<str> = .None
+    pub output: Option<str> = .None
     pub json: bool = false
     /// What to search the site for.
     pub search: Option<str> = .None
@@ -56,6 +86,15 @@ priv fn usage(message: str) -> UsageError { UsageError { message: message.clone(
 /// Options that take a value.
 priv fn takes_value(flag: str) -> bool {
     flag == "--proxy" || flag == "--timeout" || flag == "--workers" || flag == "--save" || flag == "--save-dir" || flag == "--user-agent" || flag == "--search"
+        || flag == "--dump" || flag == "--select" || flag == "--require" || flag == "--output"
+}
+
+/// Options that only fetch and parse take, and those that only a scan takes.
+priv fn page_only(flag: str) -> bool {
+    flag == "--dump" || flag == "--markdown" || flag == "--select" || flag == "--require" || flag == "--output"
+}
+priv fn scan_only(flag: str) -> bool {
+    flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers"
 }
 
 /// Reads the arguments after the program's name. `env_proxy` is `$SCRAPALYSER_PROXY`, used without `--proxy`.
@@ -63,6 +102,11 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
     let o = Options { user_agent: default_agent.clone() }
     let i: u64 = 0
     let only_urls = false
+    if !args.is_empty() && (args[0] == "fetch" || args[0] == "parse") {
+        o.mode = if args[0] == "fetch" { .Fetch } else { .Parse }
+        i = 1
+    }
+    let name = match o.mode { .Scan => "a scan", .Fetch => "fetch", .Parse => "parse" }
     while i < args.len() {
         let arg = args[i].clone()
         i += 1
@@ -78,6 +122,11 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
             only_urls = true
             continue
         }
+        if arg == "-o" {
+            if i >= args.len() { fail usage("-o needs a value") }
+            arg = "--output=${args[i]}"
+            i += 1
+        }
         if arg.starts_with("--") {
             let flag = arg.clone()
             let value: Option<str> = .None
@@ -92,10 +141,20 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
             }
             if !takes_value(flag) && value.is_some() { fail usage("$flag takes no value") }
             let v = value ?? ""
+            if o.mode is .Scan && page_only(flag) { fail usage("$flag is for fetch and parse") }
+            if !(o.mode is .Scan) && scan_only(flag) { fail usage("$flag is not for $name") }
             match flag {
                 "--help" => return .Help
                 "--version" => return .Version
-                "--json" => o.json = true
+                "--json" => { o.json = true; o.dump = .Json }
+                "--markdown" => o.dump = .Markdown
+                "--dump" => {
+                    let .Some(d) = dump.dump_named(v) else { fail usage("--dump takes html, text, content, links, json or markdown") }
+                    o.dump = d
+                }
+                "--select" => { if v.trim().is_empty() { fail usage("--select needs a CSS selector") }; o.select = .Some(v.clone()) }
+                "--require" => { if v.trim().is_empty() { fail usage("--require needs a CSS selector") }; o.require = .Some(v.clone()) }
+                "--output" => { if v.is_empty() { fail usage("--output needs a file") }; o.output = .Some(v.clone()) }
                 "--allow-private-network" => o.allow_private = true
                 "--proxy" => o.proxy = .Some(v)
                 "--save" => o.save = .Some(v)
@@ -125,6 +184,11 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
         o.urls.push(arg)
     }
     if o.urls.is_empty() { fail usage("give at least one URL") }
+    if !(o.mode is .Scan) {
+        if o.urls.len() > 1 { fail usage("$name takes a single URL") }
+        if o.mode is .Parse && o.proxy is .Some(_) { fail usage("--proxy is not for parse, which makes no requests") }
+        if o.urls[0] == "-" { fail usage("give the page's URL; parse reads the HTML from standard input") }
+    }
     if o.save.is_some() && o.save_dir.is_some() { fail usage("--save and --save-dir cannot be used together") }
     if o.save.is_some() && o.urls.len() > 1 { fail usage("--save takes a single URL; use --save-dir for several") }
     if o.save_dir.is_some() && o.urls.len() == 1 { fail usage("--save-dir takes several URLs; use --save for one") }
