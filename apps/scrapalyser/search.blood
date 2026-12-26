@@ -1,0 +1,49 @@
+/// `--search`: running a query through the site's own search.
+namespace scrapapp
+
+/// Ways to search tried before giving up, best first.
+pub const MAX_SEARCH_TRIES: u64 = 3
+
+/// Finds the site's search on the fetched page and runs `query` through it, within the URL's deadline.
+pub fn search_site(client: wire.Client, deadline_ns: u64, o: Options, tree: dom.DomTree, page_url: str, report: scrapalyser.Report, mut jar: net.CookieJar, query: str) -> scrapalyser.SearchInfo
+    needs { wire.Services, wire.Resolver, std.sys.Dns } {
+    if report.blocked {
+        return scrapalyser.search_info(query, scrapalyser.SEARCH_BLOCKED, .Some("the page itself is blocked, so its search was not looked for"))
+    }
+    let description = scrapalyser.opensearch_href(tree, page_url)
+    let xml: Option<str> = .None
+    if description is .Some(at) {
+        let got = side_get(client, deadline_ns, o, at, jar, true)
+        if got.status == 200 && !got.text.trim().is_empty() { xml = .Some(got.text.clone()) }
+    }
+    let candidates = scrapalyser.search_candidates(tree, page_url, report.technology, xml, description)
+    let attempts: Vec<scrapalyser.SearchAttempt> = []
+    let results: Vec<Vec<scrapalyser.SearchHit>> = []
+    let js: Vec<Option<bool>> = []
+    for i in 0..std.num.min(candidates.len(), MAX_SEARCH_TRIES) {
+        let c = candidates[i]
+        let url = scrapalyser.fill_search(c.template, query)
+        let got = try fetch_page(client, deadline_ns, o, url, mut jar)
+        match got {
+            .Err(e) => {
+                attempts.push(scrapalyser.SearchAttempt { source: c.source.clone(), url: url.clone(), status: 0, hits: 0, blocked: false, error: .Some(e.message.clone()) })
+                results.push([])
+                js.push(.None)
+            }
+            .Ok(f) => {
+                let blocked = scrapalyser.is_blocked(f.status, f.headers, f.tree, f.html)
+                let ok = f.status >= 200 && f.status < 300
+                let hits: Vec<scrapalyser.SearchHit> = if blocked || !ok { [] } else { scrapalyser.search_results(f.tree, f.final_url.href()) }
+                let found = hits.len()
+                attempts.push(scrapalyser.SearchAttempt {
+                    source: c.source.clone(), url: f.final_url.href(), status: f.status, hits: found, blocked
+                    error: if ok || blocked { .None } else { .Some("the search page answered ${f.status}") }
+                })
+                results.push(hits)
+                js.push(if blocked { .None } else { .Some(scrapalyser.detect_js_required(f.tree)) })
+                if found > 0 { break }
+            }
+        }
+    }
+    scrapalyser.search_outcome(query, attempts, results, js)
+}

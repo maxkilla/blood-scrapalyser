@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "scrapalyser" }
         Dep { name: "dom" }
+        Dep { name: "dump" }
         Dep { name: "encoding" }
         Dep { name: "html" }
         Dep { name: "net", caps: [.Clock, .Fs, .Random] }

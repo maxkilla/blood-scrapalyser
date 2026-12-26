@@ -1,0 +1,55 @@
+namespace dump
+
+priv fn page_url() -> std.url.Url { std.url.parse("https://shop.test/a/") catch { std.Malformed { .. } => std.url.Url { text: "", scheme: "", userinfo: "", host: "", port: .None, path: "", query: .None, fragment: .None } } }
+
+priv const PAGE: str = "<html><head><title>Parts\n shop</title><meta name=description content=\"Brake parts\"><script type=\"application/ld+json\">{\"@type\":\"Store\"}</script></head><body><h1>Brakes</h1><p class=lead>Pads and <b>rotors</b>.</p><ul><li><a href=\"/p/1\">Front pads</a></li><li><a href=\"p/2\">Rear pads</a></li></ul><div hidden><p>secret</p></div></body></html>"
+
+priv fn show(o: Options) -> str fails { Error } { render_page(std.bytes.of_str(PAGE).view_of(), .Some("text/html; charset=utf-8"), page_url(), o)? }
+
+test "dump names" {
+    assert dump_named("Markdown") is .Some(.Markdown) && dump_named("md") is .Some(.Markdown) && dump_named("links") is .Some(.Links)
+    assert dump_named("pdf") is .None
+}
+
+test "links resolve on the page address" {
+    assert show(Options { dump: .Links })? == "https://shop.test/p/1\nhttps://shop.test/a/p/2\n"
+}
+
+test "a selector narrows text, html and content" {
+    assert show(Options { dump: .Text, select: .Some("h1, .lead") })? == "Brakes\nPads and rotors.\n"
+    assert show(Options { dump: .Html, select: .Some("h1") })? == "<h1>Brakes</h1>\n"
+    assert show(Options { dump: .Content, select: .Some("li") })? == "Front pads\nRear pads\n"
+}
+
+test "require fails before printing when nothing matches" {
+    assert (try show(Options { dump: .Text, require: .Some("table") })) is .Err(Error { message }) && message.contains("matched no elements")
+    assert show(Options { dump: .Text, require: .Some("h1"), select: .Some("h1") })? == "Brakes\n"
+    assert (try show(Options { select: .Some("[[") })) is .Err(_)
+}
+
+test "markdown of the page" {
+    let md = show(Options { dump: .Markdown })?
+    assert md.contains("# Brakes") && md.contains("**rotors**") && md.contains("[Front pads](https://shop.test/p/1)")
+    assert !md.contains("secret")
+}
+
+test "json carries title, text, links, meta and json-ld" {
+    let j = show(Options { dump: .Json })?
+    let v = std.json.decode_value_bytes(std.bytes.of_str(j).view_of(), 64)?
+    assert v.get("title")? is .Str { value } && value == "Parts shop"
+    assert v.get("url")? is .Str { value: u } && u == "https://shop.test/a/"
+    assert j.contains("\"href\":\"https://shop.test/p/1\"") && j.contains("\"Brake parts\"") && j.contains("\"@type\":\"Store\"")
+}
+
+test "other content is printed as it is" {
+    let o = Options { dump: .Json }
+    assert render_page(std.bytes.of_str("{\"a\":1}").view_of(), .Some("application/json"), page_url(), o)? == "{\"a\":1}\n"
+    assert render_page(std.bytes.of_str("plain").view_of(), .Some("text/plain"), page_url(), Options { dump: .Text })? == "plain"
+    assert (try render_page(std.bytes.of_str("plain").view_of(), .Some("text/plain"), page_url(), Options { require: .Some("p") })) is .Err(_)
+}
+
+test "a verification page is not read as the page" {
+    let t = html.parse_html("<form id=challenge-form></form>")
+    assert (try render_tree(t, page_url(), Options { dump: .Markdown })) is .Err(_)
+    assert render_tree(t, page_url(), Options { dump: .Links })? == ""
+}

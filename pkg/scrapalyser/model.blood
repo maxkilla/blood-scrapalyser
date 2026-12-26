@@ -63,6 +63,8 @@ pub struct Report {
     pub rate_limit: RateLimitInfo
     pub login_wall: Option<LoginWallInfo>
     pub proxy: Option<str>
+    /// Only when the CLI was asked to search the site.
+    pub search: Option<SearchInfo> = .None
 }
 
 /// One robots.txt or sitemap response. `status` is 0 for a fetch that failed.

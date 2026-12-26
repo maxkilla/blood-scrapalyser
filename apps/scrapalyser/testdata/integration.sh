@@ -53,6 +53,56 @@ echo "$err" | python3 -c "import json,sys; d=json.load(sys.stdin); e=d[1]; asser
 out=$("$bin" http://127.0.0.1:8766/ --allow-private-network --json)
 echo "$out" | grep -q '"url": "http://127.0.0.1:8766/sitemap_index.xml"' || fail "raw gzip sitemap"
 
+# --search: a search form, an OpenSearch description, no search, a blocked search page.
+out=$("$bin" "$base/shop" --allow-private-network --json --search "brake pads")
+echo "$out" | python3 -c "
+import json,sys; s=json.load(sys.stdin)['search']
+assert s['outcome']=='ok' and s['source']=='form', s
+assert s['search_url']=='$base/find?lang=en&q=brake%20pads', s
+assert [r['url'] for r in s['results']]==['$base/p/1','$base/p/2'] and s['results'][0]['title']=='brake pads front', s
+" || fail "search through a form: $out"
+out=$("$bin" "$base/os" --allow-private-network --json --search rotors)
+echo "$out" | python3 -c "import json,sys; s=json.load(sys.stdin)['search']; assert s['outcome']=='ok' and s['source']=='opensearch' and s['search_url'].endswith('from=os') and len(s['results'])==2, s" || fail "opensearch search: $out"
+out=$("$bin" "$base/shop" --allow-private-network --json --search nothing)
+echo "$out" | python3 -c "import json,sys; s=json.load(sys.stdin)['search']; assert s['outcome']=='no_results' and s['results']==[] and s['status']==200, s" || fail "search with no results: $out"
+out=$("$bin" "$base/login" --allow-private-network --json --search pads)
+echo "$out" | python3 -c "import json,sys; s=json.load(sys.stdin)['search']; assert s['outcome']=='no_search_found' and s['tried']==[] and s['error'], s" || fail "no search found: $out"
+out=$("$bin" "$base/blockedsearch" --allow-private-network --json --search pads)
+echo "$out" | python3 -c "import json,sys; s=json.load(sys.stdin)['search']; assert s['outcome']=='blocked' and s['tried'][0]['blocked'], s" || fail "blocked search: $out"
+out=$("$bin" "$base/blocked" --allow-private-network --json --search pads)
+echo "$out" | python3 -c "import json,sys; s=json.load(sys.stdin)['search']; assert s['outcome']=='blocked' and s['tried']==[], s" || fail "blocked page search: $out"
+out=$("$bin" "$base/shop" --allow-private-network --search "brake pads")
+echo "$out" | grep -qx "Search \"brake pads\": ok via form ($base/find?lang=en&q=brake%20pads), 2 results" || fail "search text: $out"
+echo "$out" | grep -qx "  1. brake pads front - $base/p/1" || fail "search text results: $out"
+out=$("$bin" "$base/" --allow-private-network --json)
+echo "$out" | python3 -c "import json,sys; assert json.load(sys.stdin)['search'] is None" || fail "search null without --search"
+
+# fetch and parse: one page as html, text, links, JSON or Markdown.
+out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --dump links --select main)
+[ "$out" = "$(printf '%s\n' "$base/p/1" "$base/p/2" "$base/find?q=x&page=2")" ] || fail "fetch links: $out"
+out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --select "main li" --dump text)
+[ "$out" = "$(printf 'pads front\npads rear')" ] || fail "fetch text: $out"
+out=$("$bin" fetch "$base/shop" --allow-private-network --json)
+# printf, not echo: dash's echo turns the \n inside JSON strings into line breaks.
+printf '%s\n' "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['title']=='Parts shop' and d['url']=='$base/shop' and 'Welcome' in d['text'], d" || fail "fetch json: $out"
+out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --markdown --select main)
+echo "$out" | grep -qx "# Results" || fail "fetch markdown heading: $out"
+echo "$out" | grep -q "\[pads front\]($base/p/1)" || fail "fetch markdown link: $out"
+set +e
+"$bin" fetch "$base/shop" --allow-private-network --require table >/dev/null 2>&1; [ $? -eq 1 ] || fail "fetch require exit code"
+"$bin" fetch "$base/blocked" --allow-private-network --markdown >/dev/null 2>&1; [ $? -eq 1 ] || fail "fetch blocked markdown exit code"
+"$bin" fetch "$base/" >/dev/null 2>&1; [ $? -eq 1 ] || fail "fetch private address allowed without the flag"
+set -e
+"$bin" fetch "$base/blocked" --allow-private-network --dump text 2>/dev/null | grep -q "1020" || fail "fetch blocked page as text"
+dir=$(mktemp -d)
+"$bin" fetch "$base/robots.txt" --allow-private-network -o "$dir/robots.txt"
+grep -q "Crawl-delay: 2" "$dir/robots.txt" || fail "fetch output file"
+rm -rf "$dir"
+out=$(printf '<base href="https://other.test/x/"><h1>Saved</h1><a href="y">Y</a>' | "$bin" parse https://saved.test/ --require h1 --dump links)
+[ "$out" = "https://other.test/x/y" ] || fail "parse links: $out"
+out=$(printf '<h1>Saved</h1>' | "$bin" parse https://saved.test/ --select h1 --dump text)
+[ "$out" = "Saved" ] || fail "parse text: $out"
+
 set +e
 "$bin" --workers 0 x >/dev/null 2>&1; [ $? -eq 2 ] || fail "usage exit code"
 "$bin" "$base/" --allow-private-network --timeout 0.000001 >/dev/null; [ $? -eq 1 ] || fail "timeout exit code"

@@ -53,7 +53,7 @@ pub fn gunzip_peek(raw: Vec<u8>) -> Option<str> {
 }
 
 /// One side GET. Any failure gives the placeholder with status 0; it never fails the scan.
-priv fn side_get(client: wire.Client, deadline_ns: u64, o: Options, url_text: str, jar: net.CookieJar, whole: bool) -> scrapalyser.SidePage
+pub fn side_get(client: wire.Client, deadline_ns: u64, o: Options, url_text: str, jar: net.CookieJar, whole: bool) -> scrapalyser.SidePage
     needs { wire.Services, wire.Resolver, std.sys.Dns } {
     let first = try std.url.parse(url_text)
     let .Ok(start) = first else { return placeholder(url_text) }

@@ -68,5 +68,21 @@ pub fn render_text(r: Report) -> str {
     }
     lines.push("Login wall: $login")
     lines.push("Proxy: ${or_none(r.proxy)}")
+    if r.search is .Some(s) { push_search_lines(mut lines, s) }
     std.text.join(lines, "\n")
+}
+
+/// The search section: a summary line, then one line per result.
+priv fn push_search_lines(mut lines: Vec<str>, s: SearchInfo) {
+    let how = match s.source { .Some(src) => " via $src", .None => "" }
+    let at = match s.search_url { .Some(u) => " ($u)", .None => "" }
+    let detail = match s.outcome {
+        "ok" => ", ${s.results.len()} results"
+        _ => match s.error { .Some(e) => ": $e", .None => "" }
+    }
+    lines.push("Search \"${s.query}\": ${s.outcome}$how$at$detail")
+    if s.js_required is .Some(true) && s.outcome != "ok" { lines.push("  The result page needs JavaScript, so a browser may find results here.") }
+    for i in 0..s.results.len() {
+        lines.push("  ${i + 1}. ${s.results[i].title} - ${s.results[i].url}")
+    }
 }
