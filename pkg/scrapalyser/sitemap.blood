@@ -31,6 +31,6 @@ priv fn is_valid_pages(page: SidePage) -> bool {
     if page.content_type.contains("gzip") { return true }
     if page.content_type.contains("xml") { return true }
     let head = std.text.trim_start(page.text)[..std.num.min(page.text.len(), 2048)]
-    let head_lower = std.text.ascii_lower_str(head)
+    let head_lower = std.text.ascii_lower_str(head.clone())
     head_lower.contains("<urlset") || head_lower.contains("<sitemapindex") || head_lower.starts_with("<?xml")
 }

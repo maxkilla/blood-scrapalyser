@@ -1,0 +1,17 @@
+Package {
+    name: "scrapapp"
+    entry: "scrapapp.main"
+    caps: [.Net, .Stdio, .Env, .Clock, .Random, .Fs]
+    ffi: Ffi { symbols: [] }
+    deps: [
+        Dep { name: "scrapalyser" }
+        Dep { name: "dom" }
+        Dep { name: "encoding" }
+        Dep { name: "html" }
+        Dep { name: "net", caps: [.Clock, .Fs, .Random] }
+        Dep { name: "regex" }
+        Dep { name: "selectors" }
+        Dep { name: "ssrf", caps: [.Env] }
+        Dep { name: "wire", caps: [.Net, .Clock, .Fs], allow_ffi: true }
+    ]
+}
