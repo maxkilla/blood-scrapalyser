@@ -1,0 +1,57 @@
+namespace scrapalyser
+
+/// All descendant elements with the given HTML local name, in document order.
+pub fn elements(tree: dom.DomTree, root: dom.NodeId, local: str) -> Vec<dom.NodeId> {
+    let out: Vec<dom.NodeId> = []
+    for id in tree.descendants(root) {
+        let .Some(node) = tree.node(id) else { continue }
+        if node.as_element() is .Some(q) && q.is_html(local) { out.push(id) }
+    }
+    out
+}
+
+pub fn element_attr(tree: dom.DomTree, id: dom.NodeId, name: str) -> Option<str> {
+    let .Some(node) = tree.node(id) else { return .None }
+    match node.get_attribute(name) {
+        .Some(v) => .Some(v.clone()),
+        .None => .None,
+    }
+}
+
+pub fn is_hidden_tag(local: str) -> bool {
+    local == "script" || local == "style" || local == "noscript" || local == "template"
+}
+
+/// Text under `root`, skipping script/style/noscript/template subtrees.
+pub fn visible_text(tree: dom.DomTree, root: dom.NodeId) -> str {
+    let out: str = ""
+    walk_visible(tree, root, mut out)
+    out
+}
+
+priv fn walk_visible(tree: dom.DomTree, id: dom.NodeId, mut out: str) {
+    let .Some(node) = tree.node(id) else { return }
+    match node.data {
+        .Text(t) => {
+            out.push(t.clone())
+            out.push(" ")
+        }
+        .Element(_) => {
+            if node.as_element() is .Some(q) {
+                if is_hidden_tag(q.local) { return }
+            }
+            for child in tree.children(id) { walk_visible(tree, child, mut out) }
+        }
+        _ => for child in tree.children(id) { walk_visible(tree, child, mut out) },
+    }
+}
+
+/// Concatenated element text (script bodies included).
+pub fn text_of(tree: dom.DomTree, id: dom.NodeId) -> str {
+    tree.text_content(id)
+}
+
+/// Lowercased ASCII substring test.
+pub fn contains_ci(haystack: str, needle: str) -> bool {
+    std.text.contains(std.text.ascii_lower_str(haystack), std.text.ascii_lower_str(needle))
+}

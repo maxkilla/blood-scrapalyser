@@ -1,0 +1,135 @@
+namespace scrapalyser
+
+pub const BLOCKED: str = "blocked by antibot"
+
+@derive(std.Json)
+pub struct HeaderEntry {
+    pub name: str
+    pub value: str
+}
+
+@derive(std.Json)
+pub struct Source {
+    @std.Json(rename: "type") pub kind: str
+    pub selector: str
+    pub size: u64
+    pub schema_types: Option<Vec<str>>
+}
+
+@derive(std.Json)
+pub struct ApiInfo {
+    pub detected: bool
+    pub endpoints: Vec<str>
+}
+
+@derive(std.Json)
+pub struct EmbeddedDataInfo {
+    pub detected: bool
+    pub sources: Vec<Source>
+}
+
+@derive(std.Json)
+pub struct AntibotInfo {
+    pub detected: bool
+    pub name: Option<str>
+    pub all: Vec<str>
+}
+
+@derive(std.Json)
+pub struct BlockingInfo {
+    pub reason: str
+    pub code: Option<str>
+    pub ray_id: Option<str>
+}
+
+@derive(std.Json)
+pub struct RateLimitInfo {
+    pub detected: bool
+    pub limit: Option<str>
+    pub remaining: Option<str>
+    pub reset: Option<str>
+    pub retry_after: Option<str>
+    pub policy: Option<str>
+    pub headers: Vec<HeaderEntry>
+}
+
+@derive(std.Json)
+pub struct LoginWallInfo {
+    pub detected: bool
+    @std.Json(rename: "type") pub kind: Option<str>
+    pub login_available: bool
+}
+
+@derive(std.Json)
+pub struct RobotsInfo {
+    pub found: bool
+    pub url: Option<str>
+    pub allowed: Option<bool>
+    pub crawl_delay: Option<f64>
+}
+
+@derive(std.Json)
+pub struct SitemapInfo {
+    pub found: bool
+    pub url: Option<str>
+    pub urls: Vec<str>
+    pub declared_in_robots: u64
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub url: str
+    pub scanned_at: str
+    pub status: u16
+    pub blocked: bool
+    pub blocking: Option<BlockingInfo>
+    pub antibot: AntibotInfo
+    pub technology: Option<str>
+    pub js_required: Option<bool>
+    pub api: Option<ApiInfo>
+    pub embedded_data: Option<EmbeddedDataInfo>
+    pub robots_txt: Option<RobotsInfo>
+    pub sitemap: Option<SitemapInfo>
+    pub rate_limit: RateLimitInfo
+    pub login_wall: Option<LoginWallInfo>
+    pub proxy: Option<str>
+}
+
+pub struct SidePage {
+    pub url: str
+    pub status: u16
+    pub content_type: str
+    pub text: str
+    pub gzip_ok: bool
+}
+
+pub struct ScanInput {
+    pub url: str
+    pub final_url: str
+    pub scanned_at: str
+    pub status: u16
+    pub headers: Vec<(str, str)>
+    pub cookies: Vec<(str, str)>
+    pub html: str
+    pub tree: dom.DomTree
+    pub robots: Option<SidePage>
+    pub sitemap_candidates: Vec<str>
+    pub sitemaps: Vec<SidePage>
+    pub sitemap_declared_count: u64
+}
+
+/// First value for a lowercased header/cookie name (inputs are already lowercased).
+pub fn first_value(pairs: Vec<(str, str)>, name: str) -> Option<str> {
+    for (k, v) in pairs {
+        if k == name { return .Some(v.clone()) }
+    }
+    .None
+}
+
+/// Whether any entry with `name` exists.
+pub fn has_name(pairs: Vec<(str, str)>, name: str) -> bool {
+    for (k, _) in pairs {
+        if k == name { return true }
+    }
+    false
+}

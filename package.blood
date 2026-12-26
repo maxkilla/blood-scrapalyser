@@ -1,0 +1,8 @@
+//
+// blood-scrapalyser — Blood-native scraper, no Chrome/Playwright
+//
+// This package is self-contained for the Blood 0.0.23 compiler.
+// Dependencies (pkg/regex, pkg/verify) are vendored from anomalyco/blood.
+//
+// For build instructions, see: docs/superpowers/specs/2026-12-26-blood-scrapalyser-design.md
+//

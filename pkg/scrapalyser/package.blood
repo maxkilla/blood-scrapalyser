@@ -1,0 +1,10 @@
+Package {
+    name: "scrapalyser"
+    caps: []
+    deps: [
+        Dep { name: "dom" }
+        Dep { name: "html" }
+        Dep { name: "regex" }
+        Dep { name: "selectors" }
+    ]
+}

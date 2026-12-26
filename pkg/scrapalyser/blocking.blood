@@ -1,0 +1,40 @@
+namespace scrapalyser
+
+priv const STRONG_MARKERS: [str] = [
+    "window._cf_chl_opt", "cf-browser-verification", "_pxcaptcha", "px-captcha",
+    "datadome.co/captcha", "geo.captcha-delivery.com",
+    "please enable js and disable any ad blocker", "var dd={'rt'", "errors.edgesuite.net",
+]
+priv const WEAK_MARKERS: [str] = ["just a moment", "checking your browser", "attention required", "access denied", "bot verification", "security check"]
+priv const CHALLENGE_MARKERS: [str] = ["window._cf_chl_opt", "cf-browser-verification", "x-kpsdk-im", "just a moment", "checking your browser"]
+priv const CAPTCHA_MARKERS: [str] = ["challenges.cloudflare.com/turnstile", "_pxcaptcha", "px-captcha", "datadome.co/captcha", "geo.captcha-delivery.com", "google.com/recaptcha", "hcaptcha.com"]
+
+pub fn is_blocked(status: u16, html: str) -> bool {
+    if status == 403 || status == 429 { return true }
+    let lh = html.lower()
+    if akamai_ref(lh) { return true }
+    for m in CHALLENGE_MARKERS {
+        if std.text.contains(lh, m) { return true }
+    }
+    for m in CAPTCHA_MARKERS {
+        if std.text.contains(lh, m) { return true }
+    }
+    if status == 429 { return true }
+    if weak_marker_in(lh) { return true }
+    return false
+}
+
+priv fn akamai_ref(lh: str) -> bool {
+    let m = regex.Matcher.compile(
+        "reference\\s*(?:error|#)?\\s*:?\\s*#?\\s*\\d{1,3}\\.[0-9a-f]{6,8}\\.\\d{10}\\.[0-9a-f]{4,8}",
+        regex.CompileOptions { case_insensitive: true })
+    if m.is_match(lh) { return true }
+    return false
+}
+
+priv fn weak_marker_in(lh: str) -> bool {
+    for m in WEAK_MARKERS {
+        if std.text.contains(lh, m) { return true }
+    }
+    return false
+}
