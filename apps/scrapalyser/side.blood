@@ -1,0 +1,153 @@
+/// The side requests: robots.txt and the sitemap candidates.
+namespace scrapapp
+
+priv const ROBOTS_PATHS: [str; 2] = ["/robots.txt", "/robot.txt"]
+priv const SITEMAP_PATHS: [str; 5] = ["/sitemap.xml", "/sitemaps.xml", "/site-map.xml", "/sitemap_index.xml", "/sitemap-index.xml"]
+/// Each side request stops after this long, within the URL's deadline.
+pub const SIDE_CAP_NS: u64 = 15_000_000_000
+/// RFC 9309 asks for at least 500 KiB.
+priv const MAX_ROBOTS: u64 = 524_288
+/// Raw gzip read to recognise a compressed sitemap, and the most text it may decompress to.
+priv const GZIP_PEEK: u64 = 65_536
+priv const MAX_SIDE_REDIRECTS: u64 = 5
+
+pub struct SideResults {
+    pub robots: Option<scrapalyser.SidePage>
+    pub candidates: Vec<str>
+    pub pages: Vec<scrapalyser.SidePage>
+    pub declared_count: u64
+}
+
+/// No side requests: what a blocked page gets.
+pub fn no_side_results() -> SideResults { SideResults { robots: .None, candidates: [], pages: [], declared_count: 0 } }
+
+priv fn placeholder(url: str) -> scrapalyser.SidePage {
+    scrapalyser.SidePage { url: url.clone(), status: 0, content_type: "", text: "", gzip_ok: false }
+}
+
+/// `scheme://host[:port]` of a URL.
+pub fn origin_of(url: std.url.Url) -> str {
+    match url.port {
+        .Some(p) => "${url.scheme}://${url.host}:$p"
+        .None => "${url.scheme}://${url.host}"
+    }
+}
+
+priv fn is_gzip(bytes: Vec<u8>) -> bool { bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b }
+
+/// Decompresses the start of a gzip stream into at most 64 KiB of text. A stream cut short by the
+/// peek still gives what it decoded.
+pub fn gunzip_peek(raw: Vec<u8>) -> Option<str> {
+    let d = std.compress.gzip.Decoder.new()
+    let out: Vec<u8> = []
+    let pushed = try d.push_bounded(raw.view_of(), GZIP_PEEK, mut out)
+    if pushed is .Err(_) { return .None }
+    // A complete stream gives its end only when finished; a cut one fails here and keeps what it gave.
+    if out.len() < GZIP_PEEK {
+        let _ = try d.finish_bounded(GZIP_PEEK - out.len(), mut out)
+    }
+    if out.len() > GZIP_PEEK { out = out.slice(0, GZIP_PEEK) }
+    if out.is_empty() { return .None }
+    .Some(std.text.from_utf8_lossy(out))
+}
+
+/// One side GET. Any failure gives the placeholder with status 0; it never fails the scan.
+priv fn side_get(client: wire.Client, deadline_ns: u64, o: Options, url_text: str, jar: net.CookieJar, whole: bool) -> scrapalyser.SidePage
+    needs { wire.Services, wire.Resolver } {
+    let first = try std.url.parse(url_text)
+    let .Ok(start) = first else { return placeholder(url_text) }
+    let url = start.clone()
+    let hops: u64 = 0
+    loop {
+        if url.scheme != "http" && url.scheme != "https" { return placeholder(url_text) }
+        if (try refuse_private_host(o, url)).is_err() { return placeholder(url_text) }
+        let made = try new_request(url, o, jar, deadline_ns, SIDE_CAP_NS, if whole { MAX_ROBOTS } else { GZIP_PEEK })
+        let .Ok(request) = made else { return placeholder(url_text) }
+        let sent = try client.send(request)
+        let next: Option<std.url.Url> = .None
+        match move sent {
+            .Err(_) => return placeholder(url_text)
+            .Ok(answer) => {
+                defer wire.Response.close(move answer)
+                let location = answer.headers.get("location")
+                let redirect = answer.status == 301 || answer.status == 302 || answer.status == 303 || answer.status == 307 || answer.status == 308
+                if redirect && location is .Some(to) && hops < MAX_SIDE_REDIRECTS {
+                    hops += 1
+                    let resolved = try url.resolve(to)
+                    let .Ok(target) = resolved else { return placeholder(url_text) }
+                    next = .Some(target)
+                } else {
+                    let ctype = std.text.ascii_lower_str(answer.headers.get("content-type") ?? "")
+                    let body: Vec<u8> = []
+                    if whole {
+                        if (try answer.read_all(mut body)).is_err() { return placeholder(url_text) }
+                    } else {
+                        // A sitemap is recognised by its start: 2 KiB, or 64 KiB of raw gzip.
+                        loop {
+                            let limit = if is_gzip(body) { GZIP_PEEK } else { scrapalyser.SITEMAP_PEEK_BYTES }
+                            if body.len() >= limit { break }
+                            let got = try answer.read(mut body)
+                            match got { .Ok(n) => { if n == 0 { break } }, .Err(_) => break }
+                        }
+                    }
+                    let page = scrapalyser.SidePage { url: url_text.clone(), status: answer.status, content_type: ctype, text: "", gzip_ok: false }
+                    if !whole && is_gzip(body) {
+                        if gunzip_peek(body) is .Some(t) {
+                            page.text = t
+                            page.gzip_ok = true
+                        }
+                    } else {
+                        page.text = std.text.from_utf8_lossy(body)
+                    }
+                    return page
+                }
+            }
+        }
+        let .Some(n) = next else { return placeholder(url_text) }
+        url = n.clone()
+    }
+}
+
+priv fn resolve_on(origin: std.url.Url, reference: str) -> Option<str> {
+    let r = try origin.resolve(reference)
+    match r { .Ok(u) => .Some(u.href()), .Err(_) => .None }
+}
+
+/// robots.txt (at most 2 requests) then the sitemap candidates (at most 15).
+pub fn side_phase(client: wire.Client, deadline_ns: u64, o: Options, final_url: std.url.Url, jar: net.CookieJar) -> SideResults
+    needs { wire.Services, wire.Resolver } {
+    let r = no_side_results()
+    let origin_text = origin_of(final_url)
+    let parsed = try std.url.parse(origin_text)
+    let .Ok(origin) = parsed else { return r }
+    for path in ROBOTS_PATHS {
+        let .Some(address) = resolve_on(origin, path) else { continue }
+        let page = side_get(client, deadline_ns, o, address, jar, true)
+        if page.status == 200 && !page.text.trim().is_empty() {
+            r.robots = .Some(page)
+            break
+        }
+    }
+    let declared: Vec<str> = []
+    for d in scrapalyser.declared_sitemaps(r.robots.clone()) {
+        if resolve_on(origin, d) is .Some(u) && !declared.contains(u) { declared.push(u) }
+    }
+    r.declared_count = declared.len()
+    let any_valid = false
+    for i in 0..std.num.min(declared.len(), scrapalyser.MAX_SITEMAPS_CHECKED) {
+        let page = side_get(client, deadline_ns, o, declared[i], jar, false)
+        if scrapalyser.is_valid_sitemap(page) { any_valid = true }
+        r.candidates.push(declared[i].clone())
+        r.pages.push(page)
+    }
+    // No declared sitemap, or none that works: the usual paths.
+    if !any_valid {
+        for path in SITEMAP_PATHS {
+            let .Some(address) = resolve_on(origin, path) else { continue }
+            let page = side_get(client, deadline_ns, o, address, jar, false)
+            r.candidates.push(address)
+            r.pages.push(page)
+        }
+    }
+    r
+}

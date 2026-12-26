@@ -1,7 +1,7 @@
 Package {
     name: "scrapapp"
     entry: "scrapapp.main"
-    caps: [.Net, .Stdio, .Env, .Clock, .Random, .Fs]
+    caps: [.Net, .Stdio, .Env, .Clock, .Random, .Fs, .Scheduler]
     ffi: Ffi { symbols: [] }
     deps: [
         Dep { name: "scrapalyser" }

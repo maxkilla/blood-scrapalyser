@@ -215,30 +215,30 @@ Tasks 4-9 follow TDD: write fixture tests, run `blood test pkg/scrapalyser`, imp
 
 ### Task 15: Page fetch (`fetch.blood`)
 
-- [ ] `Fetched` struct, `FetchError`, `fetch(client, deadline_ns, o, url) -> Fetched`.
-- [ ] `Guarded` resolver layer from `apps/vein/visit.blood`.
-- [ ] Header collection, cookie jar, `read_all`, `html.parse_html`, `tree` snapshot.
-- [ ] Proxy password redaction (`Proxy.hide`).
-- [ ] Run tests, commit `feat(scrapalyser): page fetch`.
+- [x] `Fetched` struct, `FetchError`, `fetch(client, deadline_ns, o, url) -> Fetched`.
+- [x] `Guarded` resolver layer from `apps/vein/visit.blood`.
+- [x] Header collection, cookie jar, `read_all`, `html.parse_html`, `tree` snapshot.
+- [x] Proxy password redaction (`Proxy.hide`).
+- [x] Run tests, commit `feat(scrapalyser): page fetch`.
 
 ### Task 16: Side phase (`side.blood`)
 
-- [ ] `side_phase(client, deadline_ns, o, origin_url) -> SideResults`.
-- [ ] Robots fetch (`/robots.txt`, `/robot.txt`), sitemap candidates (`declared[:10]` or 5 usual paths), gzip handling.
-- [ ] 17 max side requests, 15s cap, 2 KiB peek, 64 KiB gzip decompression.
-- [ ] Run tests, commit `feat(scrapalyser): side phase`.
+- [x] `side_phase(client, deadline_ns, o, origin_url) -> SideResults`.
+- [x] Robots fetch (`/robots.txt`, `/robot.txt`), sitemap candidates (`declared[:10]` or 5 usual paths), gzip handling.
+- [x] 17 max side requests, 15s cap, 2 KiB peek, 64 KiB gzip decompression.
+- [x] Run tests, commit `feat(scrapalyser): side phase`.
 
 ### Task 17: Render and save (`render.blood`)
 
-- [ ] `OutputItem { Report, Error }`, `render_json`, `render_text`, `save(path, content)`.
-- [ ] File name helper `out_name(index, url, ext)`.
-- [ ] Run tests, commit `feat(scrapalyser): render and save`.
+- [x] `OutputItem { Report, Error }`, `render_json`, `render_text`, `save(path, content)`.
+- [x] File name helper `out_name(index, url, ext)`.
+- [x] Run tests, commit `feat(scrapalyser): render and save`.
 
 ### Task 18: Main wiring (`main.blood`) + integration tests
 
-- [ ] `main.blood`: parse args, open `wire.Client`, `scope(max_concurrency = workers)` + `fork`, stamp `report.proxy`, render, save, print, exit code.
-- [ ] Integration tests with local HTTP server or vein test rig.
-- [ ] Run `blood test apps/scrapalyser`, commit `feat(scrapalyser): wire CLI with fetch, side phase, rendering and concurrency`.
+- [x] `main.blood`: parse args, open `wire.Client`, `scope(max_concurrency = workers)` + `fork`, stamp `report.proxy`, render, save, print, exit code.
+- [x] Integration tests with local HTTP server or vein test rig.
+- [x] Run `blood test apps/scrapalyser`, commit `feat(scrapalyser): wire CLI with fetch, side phase, rendering and concurrency`.
 
 ---
 

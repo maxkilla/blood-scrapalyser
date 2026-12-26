@@ -1,0 +1,95 @@
+/// The `scrapalyser` command.
+namespace scrapapp
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let agent = net.StealthPlatform.host().user_agent()
+        match try parse(std.os.args(), std.sys.Env.var("SCRAPALYSER_PROXY"), agent) {
+            .Err(e) => { std.sys.Stdio.eprintln("scrapalyser: ${e.message}\nTry scrapalyser --help"); 2 }
+            .Ok(.Help) => print(USAGE)
+            .Ok(.Version) => print("scrapalyser $VERSION\n")
+            .Ok(.Run(asked)) => {
+                let o = asked.clone()
+                if ssrf.env_allows_private_network() { o.allow_private = true }
+                // Behind a proxy the only name looked up here is the proxy's own, which the user chose.
+                if o.allow_private || o.proxy.is_some() {
+                    provide { wire.Services, wire.Resolver.System } { run(o) }
+                } else {
+                    provide { wire.Services, Guarded } { run(o) }
+                }
+            }
+        }
+    }
+}
+
+priv fn print(text: str) -> u8 needs { std.sys.Stdio } {
+    match try std.sys.Stdio.write_out(text) { .Ok(_) => 0, .Err(_) => 1 }
+}
+
+/// One URL from start to report. The deadline starts here, when the scan begins.
+priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
+    needs { wire.Services, wire.Resolver, std.sys.Random } {
+    let scanned_at = std.time.format_rfc3339(std.sys.Clock.wall())
+    let deadline = std.sys.Clock.now() + (o.timeout_s * 1_000_000_000.0).to_u64()
+    let made = try net.CookieJar.new()
+    let .Ok(jar) = made else { return .Error { url: url.clone(), message: "cannot make a cookie jar" } }
+    let got = try fetch_page(client, deadline, o, url, mut jar)
+    let fetched = match got {
+        .Ok(f) => f
+        .Err(e) => return .Error { url: url.clone(), message: e.message.clone() }
+    }
+    let blocked = scrapalyser.is_blocked(fetched.status, fetched.headers, fetched.tree, fetched.html)
+    let side = if blocked { no_side_results() } else { side_phase(client, deadline, o, fetched.final_url, jar) }
+    let input = scrapalyser.ScanInput {
+        url: url.clone(), final_url: fetched.final_url.href(), scanned_at, status: fetched.status
+        headers: fetched.headers, cookies: fetched.cookies, html: fetched.html, tree: fetched.tree
+        robots: side.robots, sitemap_candidates: side.candidates, sitemaps: side.pages, sitemap_declared_count: side.declared_count
+    }
+    let report = scrapalyser.scan(input)
+    if o.proxy is .Some(p) { report.proxy = .Some(proxy_server(p)) }
+    .Report(report)
+}
+
+priv fn run(o: Options) -> u8
+    needs { wire.Services, wire.Resolver, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks } {
+    let proxy: Option<wire.Proxy> = match o.proxy {
+        .Some(text) => match try wire.Proxy.parse(text) { .Ok(p) => .Some(p.clone()), .Err(_) => .None }
+        .None => .None
+    }
+    let opened = try wire.Client.open(wire.Config { proxy })
+    let items: Vec<OutputItem> = []
+    match move opened {
+        .Err(e) => {
+            std.sys.Stdio.eprintln("scrapalyser: ${hide_password(e.message, o.proxy)}")
+            return 1
+        }
+        .Ok(client) => {
+            defer wire.Client.close(move client)
+            // Each URL keeps its slot, so the output order is the input order.
+            items = std.tasks.for_n_bounded(o.urls.len(), o.workers) { i => scan_url(client, o, o.urls[i]) }
+        }
+    }
+    let code: u8 = if items.any({ i => i is .Error { .. } }) { 1 } else { 0 }
+    let output = if o.json { render_json(items) } else { render_text(items) }
+    if print(output) != 0 { code = 1 }
+    if o.save is .Some(path) {
+        if (try save(path, output)).is_err() {
+            std.sys.Stdio.eprintln("scrapalyser: cannot write $path")
+            code = 1
+        }
+    }
+    if o.save_dir is .Some(dir) {
+        let used: Vec<str> = []
+        let ext = if o.json { "json" } else { "txt" }
+        for i in 0..items.len() {
+            let name = out_name(i + 1, o.urls[i], ext, mut used)
+            let content = if o.json { "${item_json_pretty(items[i])}\n" } else { "${item_text(items[i])}\n" }
+            let path = std.path.join(dir, name)
+            if (try save(path, content)).is_err() {
+                std.sys.Stdio.eprintln("scrapalyser: cannot write $path")
+                code = 1
+            }
+        }
+    }
+    code
+}
