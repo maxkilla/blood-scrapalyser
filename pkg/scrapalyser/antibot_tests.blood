@@ -48,6 +48,7 @@ test "no antibot" {
 
 test "a custom header is an unknown antibot" {
     assert ab([("x-shield", "1")], [], "").all == [UNKNOWN_ANTIBOT]
+    assert ab([("x-distil-cs", "1")], [], "").all == [UNKNOWN_ANTIBOT]
 }
 
 test "random cookies with an obfuscated script are an unknown antibot" {

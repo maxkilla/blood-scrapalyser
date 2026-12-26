@@ -100,6 +100,11 @@ pub fn collect_headers(h: wire.Headers) -> Vec<(str, str)> {
     out
 }
 
+/// The jar's cookies as the detectors read them: lowercased names, values as set.
+pub fn cookie_pairs(jar: net.CookieJar) -> Vec<(str, str)> needs { std.sys.Clock } {
+    [(std.text.ascii_lower_str(c.name), c.value.clone()) for c in jar.get_all_cookies()]
+}
+
 priv fn is_redirect(status: u16) -> bool { status == 301 || status == 302 || status == 303 || status == 307 || status == 308 }
 
 /// Fetches `url_text`, following up to 20 redirects. Cookies go into and come from `jar`.
@@ -141,7 +146,7 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
                     }
                     let headers = collect_headers(answer.headers)
                     let text = encoding.decode_response(body, answer.headers.get("content-type"))
-                    let cookies: Vec<(str, str)> = [(std.text.ascii_lower_str(c.name), c.value.clone()) for c in jar.get_all_cookies()]
+                    let cookies = cookie_pairs(jar)
                     return Fetched {
                         url: url_text.clone(), final_url: url.clone(), status: answer.status
                         headers, cookies, tree: html.parse_html(text), html: text
