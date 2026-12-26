@@ -24,7 +24,7 @@ jobs:
       - run: blood --version
       - run: blood check
       - run: blood lint pkg/scrapalyser apps/scrapalyser
-      - run: blood test
+      - run: blood test pkg/scrapalyser apps/scrapalyser
       - run: blood build scrapapp.main -o /tmp/scrapalyser
       - name: Integration test against a local site
         run: sh apps/scrapalyser/testdata/integration.sh
