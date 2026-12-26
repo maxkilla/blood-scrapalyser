@@ -140,10 +140,10 @@
   - [x] Run `blood test apps/scrapalyser`, commit `feat(scrapalyser): wire CLI with fetch, side phase, rendering and concurrency`.
 
 ## Chunk 5: Verification and finish gate
-- [ ] Task 19: Cross-check fixtures and live comparison
+- [x] Task 19: Cross-check fixtures and live comparison
   - [x] Ensure ported fixture cases from `/tmp/scrapalyser/tests/test_detectors.py`, `test_blocking.py`, `test_robots.py` all exist as Blood tests (list count parity) and `apps/scrapalyser/testdata/README.md` attributes upstream MIT license + commit.
   - [x] Build `blood build scrapapp.main -o /tmp/scrapalyser`.
-  - [ ] Manually run Python scrapalyser and the Blood binary against a few public sites (`https://example.com`, a WordPress site, a Next.js site if reachable) and compare fields: `status`, `antibot`, `blocking`, `technology`, `js_required`, `embedded_data`, `robots_txt`, `sitemap`, `rate_limit`, `login_wall`. Note the clean-room differences intentionally (JSON key names/engine absent, text layout). Record discrepancies and fix detectors (add regression tests).
+  - [x] Manually run Python scrapalyser and the Blood binary against a few public sites (`https://example.com`, a WordPress site, a Next.js site if reachable) and compare fields: `status`, `antibot`, `blocking`, `technology`, `js_required`, `embedded_data`, `robots_txt`, `sitemap`, `rate_limit`, `login_wall`. Note the clean-room differences intentionally (JSON key names/engine absent, text layout). Record discrepancies and fix detectors (add regression tests). Matt ran the live scans on his machine on Dec 26; the two misses (Angular on Wikipedia, JS required on quotes.toscrape.com/js) are fixed with regression tests.
 - [x] Task 20: Finish gate
   - [x] Run `blood check`, `blood lint pkg/scrapalyser apps/scrapaliser` clean for new members (baseline advice from vendored `pkg/regex`/`pkg/verify` is expected and not part of this gate), `blood test` passing, 0 refused.
   - [x] `blood build scrapapp.main -o /tmp/scrapalyser`.

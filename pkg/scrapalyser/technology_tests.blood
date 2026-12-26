@@ -45,3 +45,26 @@ test "shop.example.co.uk with cdn.example.co.uk assets is wordpress" {
     let page = "<script src=\"https://cdn.example.co.uk/wp-includes/js/jquery.js\"></script>"
     assert tech_of(page, "https://shop.example.co.uk/", []) == "WordPress"
 }
+
+/// A MediaWiki page whose class names, text and scripts contain Angular's marker words.
+priv const MEDIAWIKI_PAGE: str = """
+<!DOCTYPE html><html class="client-nojs vector-feature-loading-app-enabled" lang="en" dir="ltr">
+<head><meta name="generator" content="MediaWiki 1.44.0-wmf.8"><title>Hong Kong-app - Wikipedia</title>
+<script>RLCONF={"wgPageParseReport":{"limitreport":{"rendering-version":"2","ng-app":1}},"skin":"vector-2022"};</script>
+<script async src="/w/load.php?lang=en&modules=startup&only=scripts&skin=vector-2022"></script></head>
+<body class="skin-vector mediawiki ltr sitedir-ltr"><div id="mw-content-text"><p>The Sing-app ferry and its _nghost dock, ng-version 3.</p></div></body></html>
+"""
+
+test "mediawiki pages with angular-like words are not angular" {
+    assert tech_of(MEDIAWIKI_PAGE, "https://en.wikipedia.org/wiki/Main_Page", []) == STATIC_HTML
+}
+
+test "angular is found by its attributes and scripts" {
+    let url = "https://a.test/"
+    assert tech_of("<app-root ng-version=\"17.3.1\"></app-root>", url, []) == "Angular"
+    assert tech_of("<html ng-app=\"shop\"><body></body></html>", url, []) == "Angular"
+    assert tech_of("<div data-ng-app=\"shop\"></div>", url, []) == "Angular"
+    assert tech_of("<app-header _nghost-ng-c4182341385></app-header>", url, []) == "Angular"
+    assert tech_of("<script src=\"/js/angular.min.js\"></script>", url, []) == "Angular"
+    assert tech_of("<div class=\"ng-app\">ng-version</div>", url, []) == STATIC_HTML
+}

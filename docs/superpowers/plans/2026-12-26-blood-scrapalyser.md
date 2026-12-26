@@ -250,7 +250,7 @@ Tasks 4-9 follow TDD: write fixture tests, run `blood test pkg/scrapalyser`, imp
 
 - [x] Ensure ported fixture cases from `/tmp/scrapalyser/tests/test_detectors.py`, `test_blocking.py`, `test_robots.py` exist as Blood tests.
 - [x] Build `blood build scrapapp.main -o /tmp/scrapalyser`.
-- [ ] Manual comparison of live reports against Python scrapalyser on a few public sites (non-blocking sanity check). Not done yet: needs a machine with open internet access and the Python scrapalyser installed. `apps/scrapalyser/testdata/integration.sh` covers the CLI end to end against a local site meanwhile.
+- [x] Manual comparison of live reports against Python scrapalyser on a few public sites (non-blocking sanity check). Matt ran the live scans on his machine on Dec 26 (example.com, nextjs.org, Wikipedia, quotes.toscrape.com/js and others). Two detector misses turned up and are fixed with regression tests: Angular reported on MediaWiki, and JS required missed on an inline-script shell.
 
 ### Task 20: Finish gate
 
