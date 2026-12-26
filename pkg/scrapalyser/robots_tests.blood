@@ -1,7 +1,6 @@
 /// Ported from upstream `tests/test_robots.py`, split between robots and sitemap.
 namespace scrapalyser
 
-priv const BASE: str = "https://shop.test"
 priv const SITEMAP_XML: str = "<?xml version=\"1.0\"?><urlset><url><loc>https://shop.test/a</loc></url></urlset>"
 
 priv fn robots_page(text: str) -> Option<SidePage> {
@@ -63,10 +62,17 @@ test "nothing found" {
 }
 
 test "gzip sitemaps are valid by suffix, type or decompression" {
-    assert is_valid_sitemap(page("https://shop.test/s.xml.gz", 200, "application/octet-stream", ""))
-    assert is_valid_sitemap(page("https://shop.test/s", 200, "application/x-gzip", ""))
+    // HTML body at .xml.gz rejected (new rule: .gz suffix alone no longer valid)
+    assert !is_valid_sitemap(page("https://shop.test/s.xml.gz", 200, "application/octet-stream", "<html>error</html>"))
+    // Empty body (gunzip failed) at .xml.gz rejected (new rule)
+    assert !is_valid_sitemap(page("https://shop.test/s.xml.gz", 200, "application/octet-stream", ""))
+    // gzip_ok true accepted (existing behavior preserved)
     assert is_valid_sitemap(SidePage { url: "https://shop.test/s", status: 200, content_type: "", text: SITEMAP_XML, gzip_ok: true })
+    // decoded XML at .xml.gz accepted (XML body passes checks regardless of .gz URL)
+    assert is_valid_sitemap(page("https://shop.test/s.xml.gz", 200, "application/xml", SITEMAP_XML))
+    // 404 rejected (existing behavior preserved)
     assert !is_valid_sitemap(page("https://shop.test/s.xml.gz", 404, "", ""))
+    // failed status rejected (existing behavior preserved)
     assert !is_valid_sitemap(failed("https://shop.test/s.xml"))
 }
 

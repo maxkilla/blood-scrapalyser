@@ -7,12 +7,11 @@ pub const SITEMAP_PEEK_BYTES: u64 = 2048
 /// Most declared sitemaps checked; big sites declare dozens.
 pub const MAX_SITEMAPS_CHECKED: u64 = 10
 
-/// A 200 answer that is gzip or starts like XML.
+/// A 200 answer that starts like XML (gzip_ok still short-circuits).
 pub fn is_valid_sitemap(page: SidePage) -> bool {
     if page.status != 200 { return false }
     if page.gzip_ok { return true }
     let ctype = std.text.ascii_lower_str(page.content_type)
-    if std.text.ascii_lower_str(page.url).ends_with(".gz") || ctype.contains("gzip") { return true }
     let cut = page.text.floor_char_boundary(std.num.min(page.text.len(), SITEMAP_PEEK_BYTES))
     let head = std.text.ascii_lower_str(std.text.trim_start(page.text[..cut]))
     ctype.contains("xml") || head.contains("<urlset") || head.contains("<sitemapindex") || head.contains("<?xml")
