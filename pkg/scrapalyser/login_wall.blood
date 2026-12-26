@@ -31,12 +31,12 @@ priv fn has_login_entry(tree: dom.DomTree) -> bool {
 }
 
 priv fn path_of(url: str) -> str {
-    let u = std.url.parse(url) catch { _ => return "" }
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return "" }
     u.path.clone()
 }
 
 priv fn is_login_path(path: str) -> bool {
-    let m = regex.Matcher.compile(LOGIN_PATH_PATTERN, regex.CompileOptions {}) catch { _ => return false }
+    let m = regex.Matcher.compile(LOGIN_PATH_PATTERN, regex.CompileOptions {}) catch { regex.Refused { .. } => return false }
     regex.is_match(m, path)
 }
 

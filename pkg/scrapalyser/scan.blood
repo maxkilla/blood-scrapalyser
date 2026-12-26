@@ -1,0 +1,32 @@
+/// Every detector over one fetched page, assembled into a report.
+namespace scrapalyser
+
+/// The report for a fetched page. A blocked page keeps only the blocking, antibot and rate limit
+/// parts; the parts that depend on the page are null.
+pub fn scan(input: ScanInput) -> Report {
+    let blocked = is_blocked(input.status, input.headers, input.tree, input.html)
+    let antibot = detect_antibot(input.headers, input.cookies, input.tree)
+    let rate_limit = detect_rate_limit(input.headers)
+    if blocked {
+        return Report {
+            url: input.url.clone(), scanned_at: input.scanned_at.clone(), status: input.status, blocked: true
+            blocking: .Some(diagnose(input.status, input.headers, input.tree, input.html))
+            antibot, technology: .None, js_required: .None, api: .None, embedded_data: .None
+            robots_txt: .None, sitemap: .None, rate_limit, login_wall: .None, proxy: .None
+        }
+    }
+    Report {
+        url: input.url.clone(), scanned_at: input.scanned_at.clone(), status: input.status, blocked: false
+        blocking: .None
+        antibot
+        technology: .Some(detect_technology(input.final_url, input.headers, input.tree, input.html))
+        js_required: .Some(detect_js_required(input.tree))
+        api: .Some(detect_api(input.headers, input.tree))
+        embedded_data: .Some(detect_embedded_data(input.tree))
+        robots_txt: .Some(evaluate_robots(input.robots.clone(), input.final_url))
+        sitemap: .Some(evaluate_sitemap(input.sitemap_candidates.clone(), input.sitemaps.clone(), input.sitemap_declared_count))
+        rate_limit
+        login_wall: .Some(detect_login_wall(input.status, input.url, input.final_url, input.tree))
+        proxy: .None
+    }
+}

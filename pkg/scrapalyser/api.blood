@@ -65,7 +65,7 @@ priv fn looks_like_api(domain: str) -> bool {
 
 /// The `netloc` of a URL, as Python's `urlparse` reads it: what follows `//` up to the path.
 pub fn netloc_of(url: str) -> str {
-    let start = (url.find("//") catch { _ => return "" }) + 2
+    let start = (url.find("//") catch { NotFound { .. } => return "" }) + 2
     let end = url.len()
     for i in start..url.len() {
         let b = url.byte(i)
@@ -142,7 +142,7 @@ priv fn collect_urls(v: std.json.Value, mut out: Vec<str>) {
 priv fn from_next_data(tree: dom.DomTree) -> Vec<str> {
     let found: Vec<str> = []
     let .Some(id) = tree.get_element_by_id("__NEXT_DATA__") else { return found }
-    let data = std.json.decode_value_bytes(std.bytes.of_str(text_of(tree, id)).view_of(), 256) catch { _ => return found }
+    let data = std.json.decode_value_bytes(std.bytes.of_str(text_of(tree, id)).view_of(), 256) catch { std.json.Bad { .. } => return found }
     collect_urls(data, mut found)
     found
 }
@@ -152,7 +152,7 @@ priv fn from_inline_scripts(tree: dom.DomTree) -> Vec<str> {
     let found: Vec<str> = []
     let matchers: Vec<regex.Matcher> = []
     for p in INLINE_PATTERNS {
-        let m = regex.Matcher.compile(p, regex.CompileOptions {}) catch { _ => continue }
+        let m = regex.Matcher.compile(p, regex.CompileOptions {}) catch { regex.Refused { .. } => continue }
         matchers.push(m)
     }
     for s in elements(tree, "script") {

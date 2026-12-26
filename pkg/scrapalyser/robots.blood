@@ -41,7 +41,7 @@ priv fn star_groups(text: str) -> (Vec<RobotsRule>, Option<f64>) {
             // An empty Disallow allows everything: it is no rule.
             if !l.value.is_empty() { rules.push(RobotsRule { allow: l.key == "allow", pattern: l.value.clone() }) }
         } else if l.key == "crawl-delay" && delay.is_none() {
-            let d = std.num.parse_f64(l.value) catch { _ => continue }
+            let d = std.num.parse_f64(l.value) catch { std.Malformed { .. } => continue }
             if d > 0.0 { delay = .Some(d) }
         }
     }
@@ -80,7 +80,7 @@ pub fn robots_pattern_matches(pattern: str, path: str) -> bool {
 
 /// The path and query of a URL, as robots rules see it.
 priv fn robots_path_of(url: str) -> str {
-    let u = std.url.parse(url) catch { _ => return "/" }
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return "/" }
     let path = if u.path.is_empty() { "/" } else { u.path.clone() }
     match u.query {
         .Some(q) => { if q.is_empty() { path } else { "$path?$q" } }

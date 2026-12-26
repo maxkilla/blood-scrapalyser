@@ -41,7 +41,7 @@ priv fn any_in(text: str, markers: [str]) -> bool {
 }
 
 priv fn akamai_reference_in(text: str) -> bool {
-    let m = regex.Matcher.compile(AKAMAI_REFERENCE, regex.CompileOptions {}) catch { _ => return false }
+    let m = regex.Matcher.compile(AKAMAI_REFERENCE, regex.CompileOptions {}) catch { regex.Refused { .. } => return false }
     regex.is_match(m, text)
 }
 
@@ -77,7 +77,7 @@ priv fn cloudflare_reason(code: str) -> Option<str> {
 }
 
 priv fn cloudflare_code(text: str) -> Option<str> {
-    let m = regex.Matcher.compile(CLOUDFLARE_ERROR_PATTERN, regex.CompileOptions {}) catch { _ => return .None }
+    let m = regex.Matcher.compile(CLOUDFLARE_ERROR_PATTERN, regex.CompileOptions {}) catch { regex.Refused { .. } => return .None }
     let .Some(caps) = m.captures(text) else { return .None }
     caps.text(text, 1)
 }

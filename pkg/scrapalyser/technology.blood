@@ -49,7 +49,7 @@ priv fn site_of(host: str) -> str {
 }
 
 priv fn host_of(url: str) -> str {
-    let u = std.url.parse(url) catch { _ => return "" }
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return "" }
     u.host.clone()
 }
 
@@ -66,7 +66,7 @@ priv fn own_assets(tree: dom.DomTree, page_url: str) -> str {
         let src = attr_or_empty(tree, id, "src")
         let reference = if src.is_empty() { attr_or_empty(tree, id, "href") } else { src }
         if reference.is_empty() { continue }
-        let full = std.url.resolve(page_url, reference) catch { _ => continue }
+        let full = std.url.resolve(page_url, reference) catch { std.Malformed { .. } => continue }
         if site_of(full.host) == site { urls.push(full.href()) }
     }
     std.text.ascii_lower_str(std.text.join(urls, " "))

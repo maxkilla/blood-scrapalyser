@@ -192,15 +192,15 @@ Tasks 4-9 follow TDD: write fixture tests, run `blood test pkg/scrapalyser`, imp
 
 ### Task 12: Scan orchestration (`scan.blood`)
 
-- [ ] Tests: non-blocked fills all fields; blocked nulls page-dependent fields; `scanned_at` echoed.
-- [ ] Implementation: `scan(input: ScanInput) -> Report` with blocking check, detector orchestration, robots/sitemap.
-- [ ] Run tests, commit `feat(scrapalyser): assemble reports in scan`.
+- [x] Tests: non-blocked fills all fields; blocked nulls page-dependent fields; `scanned_at` echoed.
+- [x] Implementation: `scan(input: ScanInput) -> Report` with blocking check, detector orchestration, robots/sitemap.
+- [x] Run tests, commit `feat(scrapalyser): assemble reports in scan`.
 
 ### Task 13: Text report (`text.blood`)
 
-- [ ] Tests: full report rendering, blocked `blocked by antibot` format; `unknown`/`none` for null options.
-- [ ] Implementation: `render(report: Report) -> str` following the spec's Text report layout.
-- [ ] Run tests, commit `feat(scrapalyser): render English text reports`.
+- [x] Tests: full report rendering, blocked `blocked by antibot` format; `unknown`/`none` for null options.
+- [x] Implementation: `render(report: Report) -> str` following the spec's Text report layout.
+- [x] Run tests, commit `feat(scrapalyser): render English text reports`.
 
 ---
 

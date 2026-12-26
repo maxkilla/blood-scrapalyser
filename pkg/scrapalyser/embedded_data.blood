@@ -54,7 +54,7 @@ priv fn push_types_of(item: std.json.Value, mut types: Vec<str>) {
 /// The schema.org `@type`s of one JSON-LD block, in order, each once. Broken JSON has none.
 pub fn json_ld_types(text: str) -> Vec<str> {
     let types: Vec<str> = []
-    let data = std.json.decode_value_bytes(std.bytes.of_str(text).view_of(), 128) catch { _ => return types }
+    let data = std.json.decode_value_bytes(std.bytes.of_str(text).view_of(), 128) catch { std.json.Bad { .. } => return types }
     match data {
         .List { items } => { for j in 0..items.len() { push_types_of(items[j], mut types) } }
         .Object { keys, values } => {
@@ -100,7 +100,7 @@ pub fn detect_embedded_data(tree: dom.DomTree) -> EmbeddedDataInfo {
     if ld_size > 0 {
         add_source(mut sources, JSON_LD_TYPE, "script[type=\"application/ld+json\"]", ld_size, .Some(ld_types))
     }
-    let window_var = regex.Matcher.compile(WINDOW_VAR, regex.CompileOptions {}) catch { _ => return EmbeddedDataInfo { detected: !sources.is_empty(), sources } }
+    let window_var = regex.Matcher.compile(WINDOW_VAR, regex.CompileOptions {}) catch { regex.Refused { .. } => return EmbeddedDataInfo { detected: !sources.is_empty(), sources } }
     let ids = script_ids()
     let vars = window_vars()
     for s in scripts {

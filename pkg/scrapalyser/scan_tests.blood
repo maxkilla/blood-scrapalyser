@@ -1,0 +1,48 @@
+namespace scrapalyser
+
+priv fn input_for(status: u16, headers: Vec<(str, str)>, page: str) -> ScanInput {
+    ScanInput {
+        url: "https://shop.test/products/1", final_url: "https://shop.test/products/1", scanned_at: "2026-12-26T14:00:00Z"
+        status, headers: headers.clone(), cookies: [], html: page.clone(), tree: html.parse_html(page)
+        robots: .Some(SidePage { url: "https://shop.test/robots.txt", status: 200, content_type: "text/plain", text: "User-agent: *\nDisallow: /account/\nCrawl-delay: 5\nSitemap: https://shop.test/sitemap.xml\n", gzip_ok: false })
+        sitemap_candidates: ["https://shop.test/sitemap.xml"]
+        sitemaps: [SidePage { url: "https://shop.test/sitemap.xml", status: 200, content_type: "application/xml", text: "<?xml version=\"1.0\"?><urlset></urlset>", gzip_ok: false }]
+        sitemap_declared_count: 1
+    }
+}
+
+priv const NEXT_PAGE: str = "<script id=\"__NEXT_DATA__\" type=\"application/json\">{\"props\":{}}</script><div id=\"__next\"><p>hello</p></div><a href=/login>Log in</a>"
+
+test "a page that is not blocked fills every part" {
+    let r = scan(input_for(200, [("x-ratelimit-limit", "60")], NEXT_PAGE))
+    assert !r.blocked && r.blocking is .None
+    assert r.scanned_at == "2026-12-26T14:00:00Z" && r.url == "https://shop.test/products/1"
+    assert r.technology is .Some("Next.js") && r.js_required is .Some(true)
+    assert r.api is .Some(_) && r.embedded_data is .Some(_)
+    let .Some(rb) = r.robots_txt else { fail std.NotFound {} }
+    assert rb.found && rb.allowed is .Some(true) && rb.crawl_delay == .Some(5.0)
+    let .Some(sm) = r.sitemap else { fail std.NotFound {} }
+    assert sm.urls == ["https://shop.test/sitemap.xml"] && sm.declared_in_robots == 1
+    assert r.rate_limit.detected && r.rate_limit.limit is .Some("60")
+    let .Some(lw) = r.login_wall else { fail std.NotFound {} }
+    assert !lw.detected && lw.login_available
+    assert r.proxy is .None
+}
+
+test "a blocked page nulls the page parts" {
+    let r = scan(input_for(403, [("cf-ray", "abc-MRS")], "error code: 1020"))
+    assert r.blocked
+    let .Some(b) = r.blocking else { fail std.NotFound {} }
+    assert b.reason == "firewall_rule" && b.code is .Some("1020") && b.ray_id is .Some("abc-MRS")
+    assert r.antibot.name is .Some("Cloudflare")
+    assert r.technology is .None && r.js_required is .None && r.api is .None && r.embedded_data is .None
+    assert r.robots_txt is .None && r.sitemap is .None && r.login_wall is .None
+}
+
+test "every report key is present in json" {
+    let j = std.json.encode(scan(input_for(403, [], "x")))
+    for k in ["url", "scanned_at", "status", "blocked", "blocking", "antibot", "technology", "js_required", "api", "embedded_data", "robots_txt", "sitemap", "rate_limit", "login_wall", "proxy"] {
+        assert j.contains("\"$k\":")
+    }
+    assert j.contains("\"technology\":null") && j.contains("\"proxy\":null")
+}
