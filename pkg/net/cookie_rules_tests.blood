@@ -198,7 +198,7 @@ test "addresses and names nobody registered are sites of their own" {
     for (source, target, want) in cases {
         std.test.assert_eq("$source and $target", same_site(std.url.parse(source)?, std.url.parse(target)?), want)
     }
-    assert registrable_domain("10.0.1.10") is .None
+    assert suffix.registrable_domain("10.0.1.10") is .None
 }
 
 test "a flag counts whatever value it has" {

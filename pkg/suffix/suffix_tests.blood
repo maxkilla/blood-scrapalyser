@@ -1,5 +1,5 @@
 /// Tests of the public suffix list, by the algorithm of publicsuffix.org as Chrome and Firefox read it.
-namespace net
+namespace suffix
 
 /// Checks both answers for `name`. `""` stands for no answer.
 priv fn check_suffix(name: str, suffix: str, domain: str) needs { std.test.Asserts } {

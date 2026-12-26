@@ -10,7 +10,7 @@
 /// - A dot at the end stays, as the URL Standard has it: `example.com.` is another host than
 ///   `example.com`, and `com.` is a suffix.
 /// - An IP address has neither a suffix nor a registrable domain.
-namespace net
+namespace suffix
 
 /// The public suffix of `name`. `.None` for an empty name or an IP address.
 pub fn public_suffix(name: str) -> Option<view str> {
@@ -28,7 +28,7 @@ pub fn registrable_domain(name: str) -> Option<view str> {
 }
 
 /// Whether `domain` is itself a public suffix.
-priv fn is_public_suffix(domain: str) -> bool {
+pub fn is_public_suffix(domain: str) -> bool {
     match public_suffix(domain) { .Some(suffix) => suffix == domain, .None => false }
 }
 

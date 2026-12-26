@@ -21,6 +21,7 @@ Options:
   --allow-private-network   allow private and loopback addresses
   --version                 print the version
   --help                    print this help
+
 """
 
 pub struct Options {
@@ -60,7 +61,11 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
     while i < args.len() {
         let arg = args[i].clone()
         i += 1
-        if only_urls || !arg.starts_with("--") || arg == "-" {
+        if only_urls {
+            o.urls.push(arg)
+            continue
+        }
+        if arg == "-" {
             o.urls.push(arg)
             continue
         }
@@ -68,40 +73,47 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
             only_urls = true
             continue
         }
-        let flag = arg.clone()
-        let value: Option<str> = .None
-        if (try arg.find("=")) is .Ok(eq) {
-            flag = arg[..eq].clone()
-            value = .Some(arg[eq + 1..].clone())
-        }
-        if takes_value(flag) && value.is_none() {
-            if i >= args.len() { fail usage("$flag needs a value") }
-            value = .Some(args[i].clone())
-            i += 1
-        }
-        if !takes_value(flag) && value.is_some() { fail usage("$flag takes no value") }
-        let v = value ?? ""
-        match flag {
-            "--help" => return .Help
-            "--version" => return .Version
-            "--json" => o.json = true
-            "--allow-private-network" => o.allow_private = true
-            "--proxy" => o.proxy = .Some(v)
-            "--save" => o.save = .Some(v)
-            "--save-dir" => o.save_dir = .Some(v)
-            "--user-agent" => o.user_agent = v
-            "--timeout" => {
-                let t = std.num.parse_f64(v.trim()) catch { std.Malformed { .. } => fail usage("--timeout must be a number of seconds") }
-                if !(t > 0.0) || t > 86_400.0 { fail usage("--timeout must be more than 0 and at most 86400") }
-                o.timeout_s = t
+        if arg.starts_with("--") {
+            let flag = arg.clone()
+            let value: Option<str> = .None
+            if (try arg.find("=")) is .Ok(eq) {
+                flag = arg[..eq].clone()
+                value = .Some(arg[eq + 1..].clone())
             }
-            "--workers" => {
-                let n = std.num.parse_u64(v.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => fail usage("--workers must be a whole number") }
-                if n < 1 || n > 256 { fail usage("--workers must be between 1 and 256") }
-                o.workers = n
+            if takes_value(flag) && value.is_none() {
+                if i >= args.len() { fail usage("$flag needs a value") }
+                value = .Some(args[i].clone())
+                i += 1
             }
-            _ => fail usage("unknown option $flag")
+            if !takes_value(flag) && value.is_some() { fail usage("$flag takes no value") }
+            let v = value ?? ""
+            match flag {
+                "--help" => return .Help
+                "--version" => return .Version
+                "--json" => o.json = true
+                "--allow-private-network" => o.allow_private = true
+                "--proxy" => o.proxy = .Some(v)
+                "--save" => o.save = .Some(v)
+                "--save-dir" => o.save_dir = .Some(v)
+                "--user-agent" => o.user_agent = v
+                "--timeout" => {
+                    let t = std.num.parse_f64(v.trim()) catch { std.Malformed { .. } => fail usage("--timeout must be a number of seconds") }
+                    if !(t > 0.0) || t > 86_400.0 { fail usage("--timeout must be more than 0 and at most 86400") }
+                    o.timeout_s = t
+                }
+                "--workers" => {
+                    let n = std.num.parse_u64(v.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => fail usage("--workers must be a whole number") }
+                    if n < 1 || n > 256 { fail usage("--workers must be between 1 and 256") }
+                    o.workers = n
+                }
+                _ => fail usage("unknown option $flag")
+            }
+            continue
         }
+        if arg.starts_with("-") {
+            fail usage("$arg: this is not a URL")
+        }
+        o.urls.push(arg)
     }
     if o.urls.is_empty() { fail usage("give at least one URL") }
     if o.save.is_some() && o.save_dir.is_some() { fail usage("--save and --save-dir cannot be used together") }

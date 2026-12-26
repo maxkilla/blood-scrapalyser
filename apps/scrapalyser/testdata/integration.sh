@@ -57,4 +57,82 @@ set +e
 "$bin" --workers 0 x >/dev/null 2>&1; [ $? -eq 2 ] || fail "usage exit code"
 "$bin" "$base/" --allow-private-network --timeout 0.000001 >/dev/null; [ $? -eq 1 ] || fail "timeout exit code"
 set -e
+# Proxy SSRF guard: a local proxy must not become a way to reach private addresses.
+proxydir=$(mktemp -d)
+cat > "$proxydir/proxy.py" <<'PY'
+import select, socket, sys, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+class Proxy(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        try:
+            with opener.open(self.path, timeout=10) as r:
+                body, status, headers = r.read(), r.status, r.headers
+        except urllib.error.HTTPError as e:
+            body, status, headers = e.read(), e.code, e.headers
+        except Exception:
+            self.send_error(502)
+            return
+        self.send_response(status)
+        for k, v in headers.items():
+            if k.lower() not in ("transfer-encoding", "connection", "content-length"):
+                self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_CONNECT(self):
+        host, _, port = self.path.rpartition(":")
+        try:
+            upstream = socket.create_connection((host.strip("[]"), int(port)), timeout=10)
+        except Exception:
+            self.send_error(502)
+            return
+        self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        self.wfile.flush()
+        socks = [self.connection, upstream]
+        try:
+            while True:
+                ready, _, _ = select.select(socks, [], [], 30)
+                if not ready:
+                    break
+                for s in ready:
+                    data = s.recv(65536)
+                    if not data:
+                        return
+                    (upstream if s is self.connection else self.connection).sendall(data)
+        finally:
+            upstream.close()
+
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Proxy).serve_forever()
+PY
+python3 -I "$proxydir/proxy.py" 8799 & s3=$!
+trap 'kill $s1 $s2 $s3 2>/dev/null || true; rm -rf "$proxydir"' EXIT
+sleep 1
+
+set +e
+out=$("$bin" --proxy http://127.0.0.1:8799 http://localtest.me/ 2>&1); code=$?
+set -e
+[ $code -ne 0 ] || fail "proxy: localtest.me allowed through the local proxy"
+echo "$out" | grep -q "private network" || fail "proxy: localtest.me not refused as private network: $out"
+
+set +e
+out=$("$bin" --proxy http://127.0.0.1:8799 http://1.1.1.1/ 2>&1)
+set -e
+echo "$out" | grep -q "private network" && fail "proxy: local proxy host blocked: $out"
+
+set +e
+out=$("$bin" http://localtest.me/ 2>&1); code=$?
+set -e
+[ $code -ne 0 ] || fail "localtest.me allowed without a proxy"
+echo "$out" | grep -q "private network" || fail "localtest.me not refused as private network: $out"
+
 echo "integration: ok"

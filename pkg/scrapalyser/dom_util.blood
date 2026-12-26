@@ -83,11 +83,6 @@ pub fn visible_text_below(t: dom.DomTree, root: dom.NodeId) -> str {
     out
 }
 
-/// Whether `text` contains `needle`, ignoring ASCII case.
-pub fn contains_ci(text: str, needle: str) -> bool {
-    std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(needle))
-}
-
 /// How many characters `s` holds, as Python counts them.
 pub fn char_len(s: str) -> u64 {
     std.text.char_count(s)

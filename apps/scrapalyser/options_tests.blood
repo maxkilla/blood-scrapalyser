@@ -36,6 +36,12 @@ test "bad command lines are refused" {
     assert refused(["https://a.test", "--save", "a", "--save-dir", "b"])
     assert refused(["https://a.test", "--proxy", "ftp://proxy.test"])
     assert refused(["https://a.test", "--json=yes"])
+    assert refused(["https://a.test", "-x"])
+    match parse(["--", "-x", "https://a.test"], .None, "UA")? {
+        .Run(o) => assert o.urls == ["-x", "https://a.test"]
+        _ => assert false
+    }
+    assert refused(["https://a.test", "-json"])
 }
 
 test "the proxy comes from the environment without --proxy" {

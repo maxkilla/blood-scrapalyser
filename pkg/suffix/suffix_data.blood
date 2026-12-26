@@ -7,7 +7,7 @@
 // Source: publicsuffix-list-dafsa 20260116-1.fc44 from Fedora, public_suffix_list.dafsa
 // SHA-256: dc930790e147430ceb20bdf83e1492e697da9a401b564deb14b45bbd3ffe6cee
 // Rules: 10546, with every name outside ASCII in both its Unicode and its punycode form
-namespace net
+namespace suffix
 
 /// One name a line, sorted by bytes, then a space and a tag:
 ///

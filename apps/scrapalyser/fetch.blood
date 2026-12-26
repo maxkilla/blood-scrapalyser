@@ -12,7 +12,102 @@ pub layer Guarded: wire.Resolver needs { wire.Native, std.sys.Poll, std.sys.Cloc
     }
 }
 
+/// The machine's resolver, without the addresses that a public page must not reach,
+/// except the configured proxy host which must be reachable even if private/loopback.
+pub layer GuardedProxy(proxy_host: str): wire.Resolver needs { wire.Native, std.sys.Poll, std.sys.Clock } {
+    fn resolve(host: str, mut waiter: wire.Waiter) -> Vec<std.sys.IpAddr> fails { wire.Unresolved } {
+        // If the dialled host is the proxy's own host, skip the SSRF check.
+        if same_proxy_host(host, proxy_host) { return wire.lookup(host, mut waiter)? }
+        // Otherwise, apply the normal Guarded check.
+        let found = wire.lookup(host, mut waiter)?
+        for ip in found {
+            if ssrf.is_forbidden_ip(ip) { fail wire.Unresolved { blocked: true, message: private_message(host) } }
+        }
+        found
+    }
+}
+
 priv fn private_message(host: str) -> str { "$host is on a private network. --allow-private-network allows that" }
+
+/// Compare a dialled host against the proxy host, case‑insensitively, stripping IPv6 brackets
+/// and ignoring one trailing dot. Returns true when the host is the proxy's own address.
+pub fn same_proxy_host(host: str, proxy_host: str) -> bool {
+    let h = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1].clone() } else { host.clone() }
+    let p = if proxy_host.starts_with("[") && proxy_host.ends_with("]") { proxy_host[1..proxy_host.len() - 1].clone() } else { proxy_host.clone() }
+    // strip one trailing dot
+    let h2 = if h.ends_with(".") { h[..h.len() - 1].clone() } else { h.clone() }
+    let p2 = if p.ends_with(".") { p[..p.len() - 1].clone() } else { p.clone() }
+    // case‑insensitive compare
+    std.text.ascii_lower_str(h2) == std.text.ascii_lower_str(p2)
+}
+
+/// Return true when the proxy scheme resolves the target hostname remotely (i.e. the proxy
+/// itself is DNS‑resolved, not the final target). Http, Https, Socks4a, Socks5h resolve remotely.
+pub fn proxy_resolves_remotely(scheme: str) -> bool {
+    let s = std.text.ascii_lower_str(scheme)
+    s == "http" || s == "https" || s == "socks4a" || s == "socks5h"
+}
+
+/// Local‑DNS SSRF check: resolve `host` with std.sys.Dns and refuse any forbidden address.
+/// Returns .Ok(()) if the host is OK, or .Fail fetch_error if any resolved address is private.
+/// Only runs when the proxy scheme resolves remotely (http, https, socks4a, socks5h).
+priv fn refuse_remote_resolved_target(o: Options, url: std.url.Url) -> () needs { std.sys.Dns } fails { FetchError } {
+    if o.allow_private { return }
+    if o.proxy is .None { return }
+    // Skip when proxy does not resolve remotely
+    let .Some(p) = o.proxy else { return }
+    let parsed = try wire.Proxy.parse(p)
+    let .Ok(px) = parsed else { return }
+    let scheme = match px.scheme {
+        .Http => "http"
+        .Https => "https"
+        .Socks4 => "socks4"
+        .Socks4a => "socks4a"
+        .Socks5 => "socks5"
+        .Socks5h => "socks5h"
+    }
+    if !proxy_resolves_remotely(scheme) { return }
+    // Skip literal IP hosts (refuse_private_host handles them)
+    let host = url.host
+    let bare: view str = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1] } else { host[..host.len()] }
+    let as_ip: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(bare)
+    match as_ip {
+        .Some(_) => return, // literal IP, let refuse_private_host handle it
+        .None => { }
+    }
+    let resolved: Option<Vec<str>> = try std.sys.Dns.resolve(host)
+    match resolved {
+        .Some(found) => {
+            for ip_str in found {
+                let address: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(ip_str)
+                match address {
+                    .Some(ip) => {
+                        if ssrf.is_forbidden_ip(ip) {
+                            fail fetch_error(private_message(url.host))
+                        }
+                    }
+                    .None => { continue }
+                }
+            }
+        }
+        .None => { } // DNS lookup failed, do not refuse
+    }
+}
+
+/// A host that is an address needs no lookup; a name is checked by [[Guarded]] when it is resolved.
+priv fn is_localhost(host: str) -> bool {
+    let name: view str = if host.ends_with(".") { host[..host.len() - 1] } else { host[..host.len()] }
+    name == "localhost" || name.ends_with(".localhost")
+}
+
+pub fn refuse_private_host(o: Options, url: std.url.Url) fails { FetchError } {
+    if o.allow_private { return }
+    let host = url.host
+    let bare: view str = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1] } else { host[..host.len()] }
+    let address: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(bare)
+    let is_private = match address { .Some(ip) => ssrf.is_forbidden_ip(ip), .None => is_localhost(bare) }
+    if is_private { fail fetch_error(private_message(url.host)) }
+}
 
 /// Browsers follow this many redirects.
 pub const MAX_REDIRECTS: u64 = 20
@@ -73,21 +168,6 @@ pub fn new_request(url: std.url.Url, o: Options, jar: net.CookieJar, deadline_ns
     request
 }
 
-/// A host that is an address needs no lookup; a name is checked by [[Guarded]] when it is resolved.
-pub fn refuse_private_host(o: Options, url: std.url.Url) fails { FetchError } {
-    if o.allow_private { return }
-    let host = url.host
-    let bare: view str = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1] } else { host[..host.len()] }
-    let address: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(bare)
-    let is_private = match address { .Some(ip) => ssrf.is_forbidden_ip(ip), .None => is_localhost(bare) }
-    if is_private { fail fetch_error(private_message(url.host)) }
-}
-
-priv fn is_localhost(host: str) -> bool {
-    let name: view str = if host.ends_with(".") { host[..host.len() - 1] } else { host[..host.len()] }
-    name == "localhost" || name.ends_with(".localhost")
-}
-
 /// Headers as the detectors read them: lowercased names, trimmed values, duplicates kept, bytes
 /// that are not UTF-8 dropped.
 pub fn collect_headers(h: wire.Headers) -> Vec<(str, str)> {
@@ -109,7 +189,7 @@ priv fn is_redirect(status: u16) -> bool { status == 301 || status == 302 || sta
 
 /// Fetches `url_text`, following up to 20 redirects. Cookies go into and come from `jar`.
 pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: str, mut jar: net.CookieJar) -> Fetched
-    needs { wire.Services, wire.Resolver }
+    needs { wire.Services, wire.Resolver, std.sys.Dns }
     fails { FetchError } {
     let first = try std.url.parse(url_text)
     let .Ok(start) = first else { fail fetch_error("this is not a URL") }
@@ -118,6 +198,12 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
     loop {
         if url.scheme != "http" && url.scheme != "https" { fail fetch_error("only http and https can be scanned, not ${url.scheme}") }
         refuse_private_host(o, url)?
+        // When going through a proxy whose scheme resolves remotely, do a local DNS
+        // lookup and refuse any forbidden address. This is in addition to
+        // refuse_private_host which handles literal private IPs and localhost.
+        if o.proxy is .Some(_) && !o.allow_private {
+                refuse_remote_resolved_target(o, url)?
+            }
         let request = new_request(url, o, jar, deadline_ns, std.u64.MAX, MAX_BODY)?
         let sent = try client.send(request)
         let next: Option<std.url.Url> = .None

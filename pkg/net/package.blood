@@ -2,5 +2,6 @@
 Package {
     name: "net"
     caps: [.Clock, .Fs, .Random]
+    deps: [Dep { name: "suffix" }]
     test_caps: [.Env, .Scheduler]
 }
