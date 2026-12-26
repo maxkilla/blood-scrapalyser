@@ -109,3 +109,32 @@ test "an empty or failed robots.txt is not found" {
     let bad: Option<SidePage> = .Some(page("https://shop.test/robots.txt", 404, "", "User-agent: *"))
     assert !evaluate_robots(bad, "https://shop.test/").found
 }
+
+priv const WIKI_INDEX: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"><sitemap><loc>https://en.wikipedia.org/w/rest.php/site/v1/sitemap/0/page/0?a=1&amp;b=2</loc></sitemap></sitemapindex>"
+
+test "sitemap kinds" {
+    assert sitemap_kind(page("https://a.test/s", 200, "application/xml", WIKI_INDEX)) == "sitemapindex"
+    assert sitemap_kind(page("https://a.test/s", 200, "", SITEMAP_XML)) == "urlset"
+    assert sitemap_kind(page("https://a.test/s", 200, "text/html", "<html>home</html>")) == "not_xml"
+    assert sitemap_kind(failed("https://a.test/s")) == "failed"
+}
+
+test "a sitemap index's first child" {
+    assert first_index_child(page("https://a.test/s", 200, "application/xml", WIKI_INDEX)) is .Some("https://en.wikipedia.org/w/rest.php/site/v1/sitemap/0/page/0?a=1&b=2")
+    assert first_index_child(page("https://a.test/s", 200, "", SITEMAP_XML)) is .None
+}
+
+test "a refused declared sitemap says why" {
+    let c: Vec<str> = ["https://en.wikipedia.org/w/rest.php/site/v1/sitemap/0", "https://en.wikipedia.org/sitemap.xml"]
+    let pages: Vec<SidePage> = [page(c[0], 403, "text/html", "<p>Please set a user-agent</p>"), page(c[1], 404, "text/html", "")]
+    let checks = sitemap_checks(c, pages, 1, [], [])
+    assert checks.len() == 2 && checks[0].declared && !checks[1].declared && checks[0].status == 403
+    assert sitemap_miss_reasons(checks) == ["https://en.wikipedia.org/w/rest.php/site/v1/sitemap/0 answered 403"]
+}
+
+test "index children are checked and tied to their index" {
+    let c: Vec<str> = ["https://a.test/index.xml"]
+    let child = SidePage { url: "https://a.test/s1.xml.gz", status: 200, content_type: "application/octet-stream", text: SITEMAP_XML, gzip_ok: true }
+    let checks = sitemap_checks(c, [page(c[0], 200, "application/xml", WIKI_INDEX)], 1, [child], [c[0].clone()])
+    assert checks[1].valid && checks[1].from_index is .Some("https://a.test/index.xml") && !checks[1].declared
+}

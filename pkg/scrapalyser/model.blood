@@ -43,8 +43,29 @@ pub struct LoginWallInfo { pub detected: bool, @std.Json(rename: "type") pub kin
 @derive(std.Json)
 pub struct RobotsInfo { pub found: bool, pub url: Option<str>, pub allowed: Option<bool>, pub crawl_delay: Option<f64> }
 
+/// One sitemap request and what came back.
 @derive(std.Json)
-pub struct SitemapInfo { pub found: bool, pub url: Option<str>, pub urls: Vec<str>, pub declared_in_robots: u64 }
+pub struct SitemapCheck {
+    pub url: str
+    /// 0 when the request failed.
+    pub status: u16
+    pub valid: bool
+    /// urlset, sitemapindex, gzip, xml, not_xml or failed.
+    pub kind: str
+    pub declared: bool
+    /// The sitemap index that listed this one, for an index's first child.
+    pub from_index: Option<str>
+}
+
+@derive(std.Json)
+pub struct SitemapInfo {
+    pub found: bool
+    pub url: Option<str>
+    pub urls: Vec<str>
+    pub declared_in_robots: u64
+    /// Every sitemap request in order, with its status, so a miss says why.
+    pub checked: Vec<SitemapCheck> = []
+}
 
 @derive(std.Json)
 pub struct Report {
@@ -99,6 +120,10 @@ pub struct ScanInput {
     /// One page per candidate, in the same order.
     pub sitemaps: Vec<SidePage>
     pub sitemap_declared_count: u64
+    /// The first child of each valid sitemap index, fetched to check the index leads somewhere.
+    pub sitemap_children: Vec<SidePage> = []
+    /// The index that listed each child, in the same order.
+    pub sitemap_child_parents: Vec<str> = []
 }
 
 /// The value of the first pair named `name`.
