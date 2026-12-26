@@ -96,7 +96,7 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                 o.timeout_s = t
             }
             "--workers" => {
-                let n = std.num.parse_u64(v.trim()) catch { _ => fail usage("--workers must be a whole number") }
+                let n = std.num.parse_u64(v.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => fail usage("--workers must be a whole number") }
                 if n < 1 || n > 256 { fail usage("--workers must be between 1 and 256") }
                 o.workers = n
             }

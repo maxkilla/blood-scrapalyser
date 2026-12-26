@@ -44,7 +44,8 @@ pub fn gunzip_peek(raw: Vec<u8>) -> Option<str> {
     if pushed is .Err(_) { return .None }
     // A complete stream gives its end only when finished; a cut one fails here and keeps what it gave.
     if out.len() < GZIP_PEEK {
-        let _ = try d.finish_bounded(GZIP_PEEK - out.len(), mut out)
+        let finished = try d.finish_bounded(GZIP_PEEK - out.len(), mut out)
+        if finished is .Err(_) && out.is_empty() { return .None }
     }
     if out.len() > GZIP_PEEK { out = out.slice(0, GZIP_PEEK) }
     if out.is_empty() { return .None }
@@ -129,7 +130,7 @@ pub fn side_phase(client: wire.Client, deadline_ns: u64, o: Options, final_url: 
         }
     }
     let declared: Vec<str> = []
-    for d in scrapalyser.declared_sitemaps(r.robots.clone()) {
+    for d in scrapalyser.declared_sitemaps(r.robots) {
         if resolve_on(origin, d) is .Some(u) && !declared.contains(u) { declared.push(u) }
     }
     r.declared_count = declared.len()

@@ -114,7 +114,7 @@ priv fn robots_found(page: Option<SidePage>) -> bool {
 
 /// What robots.txt says about the final URL, or its `found: false` form.
 pub fn evaluate_robots(robots: Option<SidePage>, final_url: str) -> RobotsInfo {
-    if !robots_found(robots.clone()) { return RobotsInfo { found: false, url: .None, allowed: .None, crawl_delay: .None } }
+    if !robots_found(robots) { return RobotsInfo { found: false, url: .None, allowed: .None, crawl_delay: .None } }
     let .Some(page) = robots else { return RobotsInfo { found: false, url: .None, allowed: .None, crawl_delay: .None } }
     let (rules, delay) = star_groups(page.text)
     RobotsInfo { found: true, url: .Some(page.url.clone()), allowed: .Some(allowed_by(rules, robots_path_of(final_url))), crawl_delay: delay }
@@ -123,7 +123,7 @@ pub fn evaluate_robots(robots: Option<SidePage>, final_url: str) -> RobotsInfo {
 /// The `Sitemap:` values of a robots.txt, each once, in order, unresolved.
 pub fn declared_sitemaps(robots: Option<SidePage>) -> Vec<str> {
     let out: Vec<str> = []
-    if !robots_found(robots.clone()) { return out }
+    if !robots_found(robots) { return out }
     let .Some(page) = robots else { return out }
     for l in robots_lines(page.text) {
         if l.key != "sitemap" || l.value.is_empty() { continue }

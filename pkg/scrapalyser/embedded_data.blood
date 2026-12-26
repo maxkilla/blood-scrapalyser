@@ -66,7 +66,7 @@ pub fn json_ld_types(text: str) -> Vec<str> {
                 .Some(g) => {
                     if values[g] is .List { items } { for j in 0..items.len() { push_types_of(items[j], mut types) } }
                 }
-                .None => push_types_of(data.clone(), mut types)
+                .None => push_types_of(data, mut types)
             }
         }
         _ => {}

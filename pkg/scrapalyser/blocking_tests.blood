@@ -11,9 +11,9 @@ priv fn why(status: u16, headers: Vec<(str, str)>, page: str) -> BlockingInfo {
     diagnose(status, headers, html.parse_html(page), page)
 }
 
-priv fn cf_case(page: str, reason: str, code: str) -> bool {
+priv fn cf_case(page: str, reason: str, want_code: str) -> bool {
     let d = why(403, cf(), page)
-    d.reason == reason && d.code is .Some(code) && d.ray_id is .Some("a5f6f386fedaef9a-MRS")
+    d.reason == reason && d.code == .Some(want_code.clone()) && d.ray_id is .Some("a5f6f386fedaef9a-MRS")
 }
 
 test "cloudflare error codes" {
@@ -36,14 +36,14 @@ test "no false code match" {
 test "cloudflare challenge" {
     let page = "<title>Just a moment...</title><script>window._cf_chl_opt={}</script>"
     let h: Vec<(str, str)> = [("cf-mitigated", "challenge")]
-    assert blocked(403, h.clone(), page)
+    assert blocked(403, h, page)
     assert why(403, h, page).reason == "js_challenge"
 }
 
 test "a kasada 429 is a challenge, not a rate limit" {
     let h: Vec<(str, str)> = [("x-kpsdk-ct", "09KEqAjp2MRN"), ("x-kpsdk-r", "1-AA")]
     let page = "<script src=\"/149e9513/2d206a39/ips.js?x-kpsdk-im=AAJ\"></script>"
-    assert blocked(429, h.clone(), page)
+    assert blocked(429, h, page)
     assert why(429, h, page).reason == "js_challenge"
 }
 

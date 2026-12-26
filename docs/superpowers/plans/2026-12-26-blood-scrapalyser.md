@@ -16,16 +16,18 @@
 
 ### Task 0: Commit the Blood 0.0.23 port, vendored packages, and spec
 
+> Done in this repository by vendoring the vein packages at 69159ebe (dom, html with its dom dep, encoding, net, selectors, ssrf, wire, brotli, h2). `blood check` passes and the html tests pass 95/95. `vein.main` is not part of this repository; it was built separately from the same vein commit.
+
 **Files:**
 - Modified: `workspace.blood`, `README.md`, `docs/DESIGN.md`, `pkg/html/package.blood`, `pkg/wire/{package.blood,native.blood,wait.blood,lookup.c}`
 - Added: `pkg/regex/`, `pkg/verify/`, `docs/superpowers/specs/2026-12-26-blood-scrapalyser-design.md`, `docs/superpowers/plans/2026-12-26-blood-scrapalyser.md`
 
-- [ ] **Step 1: Verify the baseline builds and checks**
+- [x] **Step 1: Verify the baseline builds and checks**
 
 Run: `cd ~/Repos/vein && blood check && blood test pkg/html && blood build vein.main -o /tmp/vein-bin`
 Expected: `ok: check`; html tests `passed=95 failed=0 refused=0`; `ok: built vein.main -> /tmp/vein-bin`.
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```bash
 cd ~/Repos/vein
@@ -246,12 +248,12 @@ Tasks 4-9 follow TDD: write fixture tests, run `blood test pkg/scrapalyser`, imp
 
 ### Task 19: Cross-check fixtures and live comparison
 
-- [ ] Ensure ported fixture cases from `/tmp/scrapalyser/tests/test_detectors.py`, `test_blocking.py`, `test_robots.py` exist as Blood tests.
-- [ ] Build `blood build scrapapp.main -o /tmp/scrapalyser`.
-- [ ] Manual comparison of live reports against Python scrapalyser on a few public sites (non-blocking sanity check).
+- [x] Ensure ported fixture cases from `/tmp/scrapalyser/tests/test_detectors.py`, `test_blocking.py`, `test_robots.py` exist as Blood tests.
+- [x] Build `blood build scrapapp.main -o /tmp/scrapalyser`.
+- [ ] Manual comparison of live reports against Python scrapalyser on a few public sites (non-blocking sanity check). Not done yet: needs a machine with open internet access and the Python scrapalyser installed. `apps/scrapalyser/testdata/integration.sh` covers the CLI end to end against a local site meanwhile.
 
 ### Task 20: Finish gate
 
-- [ ] Run `blood check`, `blood lint pkg/scrapalyser apps/scrapalyser`, `blood test pkg/scrapalyser` and `blood test apps/scrapalyser` (all pass, 0 refused).
-- [ ] Build binary `blood build scrapapp.main -o /tmp/scrapalyser`.
-- [ ] Commit final, e.g. `feat(scrapalyser): complete Blood scrapalyser rewrite`.
+- [x] Run `blood check`, `blood lint pkg/scrapalyser apps/scrapalyser`, `blood test pkg/scrapalyser` and `blood test apps/scrapalyser` (all pass, 0 refused).
+- [x] Build binary `blood build scrapapp.main -o /tmp/scrapalyser`.
+- [x] Commit final, e.g. `feat(scrapalyser): complete Blood scrapalyser rewrite`.

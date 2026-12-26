@@ -25,7 +25,7 @@ test "rules and declared sitemaps" {
         page(declared[1], 200, "text/plain", SITEMAP_XML),
         page(declared[2], 404, "text/html", "not found"),
     ]
-    let s = evaluate_sitemap(declared.clone(), pages, 3)
+    let s = evaluate_sitemap(declared, pages, 3)
     assert s.urls == ["https://shop.test/sitemap-products.xml", "https://shop.test/sitemap-pages.xml"]
     assert s.url is .Some("https://shop.test/sitemap-products.xml") && s.declared_in_robots == 3
 }
@@ -38,20 +38,20 @@ test "disallowed page" {
 test "a dead declared sitemap falls back to the usual paths" {
     let candidates: Vec<str> = ["https://shop.test/gone.xml", "https://shop.test/sitemap.xml", "https://shop.test/sitemaps.xml"]
     let pages: Vec<SidePage> = [page(candidates[0], 404, "", ""), page(candidates[1], 200, "", SITEMAP_XML), page(candidates[2], 200, "application/xml", SITEMAP_XML)]
-    assert evaluate_sitemap(candidates.clone(), pages, 1).urls == ["https://shop.test/sitemap.xml"]
+    assert evaluate_sitemap(candidates, pages, 1).urls == ["https://shop.test/sitemap.xml"]
 }
 
 test "an html page on a sitemap path is not a sitemap" {
     let c: Vec<str> = ["https://shop.test/sitemap.xml"]
-    let s = evaluate_sitemap(c.clone(), [page(c[0], 200, "text/html", "<html><body>Home</body></html>")], 0)
+    let s = evaluate_sitemap(c, [page(c[0], 200, "text/html", "<html><body>Home</body></html>")], 0)
     assert !s.found
 }
 
 test "without declared sitemaps only the first usual path is kept" {
     let c: Vec<str> = ["https://shop.test/sitemap.xml", "https://shop.test/sitemaps.xml"]
-    let s = evaluate_sitemap(c.clone(), [failed(c[0]), page(c[1], 200, "", SITEMAP_XML)], 0)
+    let s = evaluate_sitemap(c, [failed(c[0]), page(c[1], 200, "", SITEMAP_XML)], 0)
     assert s.urls == ["https://shop.test/sitemaps.xml"]
-    let both = evaluate_sitemap(c.clone(), [page(c[0], 200, "", SITEMAP_XML), page(c[1], 200, "", SITEMAP_XML)], 0)
+    let both = evaluate_sitemap(c, [page(c[0], 200, "", SITEMAP_XML), page(c[1], 200, "", SITEMAP_XML)], 0)
     assert both.urls == ["https://shop.test/sitemap.xml"]
 }
 

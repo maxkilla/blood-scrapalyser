@@ -23,8 +23,8 @@ pub fn scan(input: ScanInput) -> Report {
         js_required: .Some(detect_js_required(input.tree))
         api: .Some(detect_api(input.headers, input.tree))
         embedded_data: .Some(detect_embedded_data(input.tree))
-        robots_txt: .Some(evaluate_robots(input.robots.clone(), input.final_url))
-        sitemap: .Some(evaluate_sitemap(input.sitemap_candidates.clone(), input.sitemaps.clone(), input.sitemap_declared_count))
+        robots_txt: .Some(evaluate_robots(input.robots, input.final_url))
+        sitemap: .Some(evaluate_sitemap(input.sitemap_candidates, input.sitemaps, input.sitemap_declared_count))
         rate_limit
         login_wall: .Some(detect_login_wall(input.status, input.url, input.final_url, input.tree))
         proxy: .None

@@ -8,7 +8,9 @@ pub fn elements(t: dom.DomTree, local: str) -> Vec<dom.NodeId> {
     let root = t.document()
     let cur: Option<dom.NodeId> = t.next_in_subtree(root, root)
     while cur is .Some(id) {
-        if t.node(id) is .Some(n) && n.is_html(local) { out.push(id) }
+        if t.node(id) is .Some(n) {
+            if n.is_html(local) { out.push(id) }
+        }
         cur = t.next_in_subtree(root, id)
     }
     out
@@ -19,7 +21,9 @@ pub fn first_element(t: dom.DomTree, local: str) -> Option<dom.NodeId> {
     let root = t.document()
     let cur: Option<dom.NodeId> = t.next_in_subtree(root, root)
     while cur is .Some(id) {
-        if t.node(id) is .Some(n) && n.is_html(local) { return .Some(id) }
+        if t.node(id) is .Some(n) {
+            if n.is_html(local) { return .Some(id) }
+        }
         cur = t.next_in_subtree(root, id)
     }
     .None

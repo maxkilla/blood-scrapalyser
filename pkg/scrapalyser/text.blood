@@ -25,7 +25,7 @@ pub fn render_text(r: Report) -> str {
         }
         .None => lines.push(if r.blocked { "Blocked: yes" } else { "Blocked: no" })
     }
-    lines.push("Antibot: ${or_none(r.antibot.name.clone())} (all: ${std.text.join(r.antibot.all.clone(), ", ")})")
+    lines.push("Antibot: ${or_none(r.antibot.name)} (all: ${std.text.join(r.antibot.all, ", ")})")
     if r.blocked {
         lines.push("Technology: $BLOCKED")
         lines.push("JS required: $BLOCKED")
@@ -34,7 +34,7 @@ pub fn render_text(r: Report) -> str {
         lines.push("robots.txt: $BLOCKED")
         lines.push("Sitemap: $BLOCKED")
     } else {
-        lines.push("Technology: ${or_none(r.technology.clone())}")
+        lines.push("Technology: ${or_none(r.technology)}")
         lines.push("JS required: ${match r.js_required { .Some(b) => yes_no(b), .None => "unknown" }}")
         let endpoints: Vec<str> = match r.api { .Some(a) => a.endpoints.clone(), .None => [] }
         lines.push("API endpoints: ${if endpoints.is_empty() { "none" } else { std.text.join(endpoints, ", ") }}")
@@ -52,13 +52,13 @@ pub fn render_text(r: Report) -> str {
         }
         lines.push("robots.txt: $robots_line")
         let sitemap_line = match r.sitemap {
-            .Some(sm) => "${or_none(sm.url.clone())} (${sm.urls.len()} valid, ${sm.declared_in_robots} declared in robots)"
+            .Some(sm) => "${or_none(sm.url)} (${sm.urls.len()} valid, ${sm.declared_in_robots} declared in robots)"
             .None => "none (0 valid, 0 declared in robots)"
         }
         lines.push("Sitemap: $sitemap_line")
     }
     let rl = r.rate_limit
-    lines.push("Rate limit: ${if rl.detected { "detected" } else { "none" }} (limit: ${or_none(rl.limit.clone())}, remaining: ${or_none(rl.remaining.clone())}, reset: ${or_none(rl.reset.clone())}, retry-after: ${or_none(rl.retry_after.clone())}, policy: ${or_none(rl.policy.clone())})")
+    lines.push("Rate limit: ${if rl.detected { "detected" } else { "none" }} (limit: ${or_none(rl.limit)}, remaining: ${or_none(rl.remaining)}, reset: ${or_none(rl.reset)}, retry-after: ${or_none(rl.retry_after)}, policy: ${or_none(rl.policy)})")
     let login = match r.login_wall {
         .Some(lw) => {
             let state = if r.blocked { BLOCKED.clone() } else { match lw.kind { .Some(k) => "detected: $k", .None => "none" } }
@@ -67,6 +67,6 @@ pub fn render_text(r: Report) -> str {
         .None => if r.blocked { "$BLOCKED (login available: false)" } else { "none (login available: false)" }
     }
     lines.push("Login wall: $login")
-    lines.push("Proxy: ${or_none(r.proxy.clone())}")
+    lines.push("Proxy: ${or_none(r.proxy)}")
     std.text.join(lines, "\n")
 }

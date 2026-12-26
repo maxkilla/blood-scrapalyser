@@ -54,7 +54,7 @@ test "random cookies with an obfuscated script are an unknown antibot" {
     let v = std.text.repeat("q", 40)
     let cookies: Vec<(str, str)> = [("abcdefghijklmnopqrstuv", v.clone()), ("zyxwvutsrqponmlkjihgfe", v.clone())]
     let script = "<script>${std.text.repeat("a=b;", 200)}</script>"
-    assert ab([], cookies.clone(), script).name == .Some(UNKNOWN_ANTIBOT.clone())
+    assert ab([], cookies, script).name == .Some(UNKNOWN_ANTIBOT.clone())
     // Either alone is not enough.
     assert !ab([], cookies, "<p>x</p>").detected
     assert !ab([], [], script).detected
