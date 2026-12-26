@@ -31,6 +31,9 @@ echo "$out" | grep -qx "Antibot: Cloudflare (all: Cloudflare)" || fail "block bl
 out=$("$bin" "$base/cdn" --allow-private-network)
 echo "$out" | grep -qx "Antibot: none (all: )" || fail "cdn is not antibot: $out"
 echo "$out" | grep -qx "CDN: Cloudflare" || fail "cdn line: $out"
+echo "$out" | grep -qx "Strategy: static fetch OK (plain HTML with no protection in the way)" || fail "static verdict: $out"
+out=$("$bin" "$base/blocked" --allow-private-network --json)
+echo "$out" | python3 -c "import json,sys; v=json.load(sys.stdin)['verdict']; assert v['strategy']=='residential_ip' and v['reasons'], v" || fail "blocked verdict: $out"
 
 out=$("$bin" "$base/account" --allow-private-network)
 echo "$out" | grep -qx "Login wall: detected: redirect (login available: true)" || fail "login redirect"

@@ -1,0 +1,84 @@
+/// The report's facts reduced to one decision: how to scrape this page, if at all.
+namespace scrapalyser
+
+pub const STRATEGY_STATIC: str = "static_fetch"
+pub const STRATEGY_JS: str = "js_rendering"
+pub const STRATEGY_RESIDENTIAL: str = "residential_ip"
+pub const STRATEGY_BLOCKED: str = "blocked"
+
+@derive(std.Json)
+pub struct Verdict {
+    /// static_fetch, js_rendering, residential_ip or blocked.
+    pub strategy: str
+    /// The facts behind it, most important first, in plain words.
+    pub reasons: Vec<str>
+}
+
+/// Antibots that fingerprint clients on every request: a first page that passed says little
+/// about the next hundred from the same datacenter IP.
+priv const STRICT_ANTIBOTS: [str; 5] = ["DataDome", "PerimeterX", "Kasada", "Akamai", "Imperva"]
+
+/// The strategy's wording in the text report.
+pub fn strategy_label(strategy: str) -> str {
+    match strategy {
+        "static_fetch" => "static fetch OK"
+        "js_rendering" => "needs JS rendering"
+        "residential_ip" => "needs residential IP"
+        "blocked" => "blocked, don't bother"
+        _ => strategy.clone()
+    }
+}
+
+priv fn blocked_verdict(r: Report) -> Verdict {
+    let reason = match r.blocking { .Some(b) => b.reason.clone(), .None => "access_denied" }
+    let by = match r.antibot.name { .Some(n) => " by $n", .None => "" }
+    match reason {
+        "captcha" => Verdict { strategy: STRATEGY_BLOCKED, reasons: ["the page answers with a captcha$by"] }
+        "js_challenge" => Verdict { strategy: STRATEGY_JS, reasons: ["a JavaScript challenge$by must run in a real browser before the page shows"] }
+        "rate_limited" => Verdict { strategy: STRATEGY_RESIDENTIAL, reasons: ["rate limited$by: spread requests over more IPs or slow down"] }
+        "country_blocked" => Verdict { strategy: STRATEGY_RESIDENTIAL, reasons: ["blocked for this country$by: an IP in another country may pass"] }
+        "browser_signature" => Verdict { strategy: STRATEGY_JS, reasons: ["this client's browser signature is refused$by: a real browser may pass"] }
+        "ip_banned" => Verdict { strategy: STRATEGY_RESIDENTIAL, reasons: ["this IP is banned$by: a residential IP may pass"] }
+        "firewall_rule" => Verdict { strategy: STRATEGY_RESIDENTIAL, reasons: ["a firewall rule refuses this request$by: a residential IP may pass"] }
+        _ => Verdict { strategy: STRATEGY_RESIDENTIAL, reasons: ["access denied$by: a datacenter IP is likely refused, a residential one may pass"] }
+    }
+}
+
+/// How to scrape the page: static fetch, JS rendering, a residential IP, or not at all.
+pub fn decide(r: Report) -> Verdict {
+    if r.blocked { return blocked_verdict(r) }
+    let strategy = STRATEGY_STATIC
+    let reasons: Vec<str> = []
+    let has_data = match r.embedded_data { .Some(e) => e.detected, .None => false }
+    let has_api = match r.api { .Some(a) => !a.endpoints.is_empty(), .None => false }
+    if r.js_required is .Some(true) {
+        if has_data {
+            let kinds: Vec<str> = match r.embedded_data { .Some(e) => [s.kind.clone() for s in e.sources], .None => [] }
+            reasons.push("the page is drawn by JavaScript, but its data is embedded (${std.text.join(kinds, ", ")})")
+        } else if has_api {
+            reasons.push("the page is drawn by JavaScript, but its API can be called directly")
+        } else {
+            strategy = STRATEGY_JS
+            reasons.push("the page is drawn by JavaScript and holds no embedded data")
+        }
+    }
+    if r.antibot.name is .Some(name) {
+        if STRICT_ANTIBOTS.any({ s => s == name }) {
+            strategy = STRATEGY_RESIDENTIAL
+            reasons.push("$name checks every client: this page passed, but datacenter IPs at volume are likely to be challenged")
+        } else {
+            reasons.push("$name is present but did not block this request")
+        }
+    }
+    if r.login_wall is .Some(lw) && lw.detected {
+        reasons.push("a login is required (${lw.kind ?? "login"})")
+    }
+    if r.rate_limit.detected {
+        reasons.push("the site sends rate limit headers${match r.rate_limit.limit { .Some(l) => " (limit $l)", .None => "" }}")
+    }
+    if r.robots_txt is .Some(rb) && rb.allowed is .Some(false) {
+        reasons.push("robots.txt disallows this path")
+    }
+    if strategy == STRATEGY_STATIC && reasons.is_empty() { reasons.push("plain HTML with no protection in the way") }
+    Verdict { strategy, reasons }
+}

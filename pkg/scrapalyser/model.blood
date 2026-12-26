@@ -86,6 +86,8 @@ pub struct Report {
     pub rate_limit: RateLimitInfo
     pub login_wall: Option<LoginWallInfo>
     pub proxy: Option<str>
+    /// How to scrape the page, decided from the rest of the report.
+    pub verdict: Option<Verdict> = .None
     /// Only when the CLI was asked to search the site.
     pub search: Option<SearchInfo> = .None
 }
