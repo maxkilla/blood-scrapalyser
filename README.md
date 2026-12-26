@@ -41,6 +41,7 @@ From `USAGE`:
 | `--save-dir DIR` | Write one report per URL into DIR |
 | `--user-agent TEXT` | User-Agent header (default: a Chrome-like one) |
 | `--allow-private-network` | Allow private and loopback addresses |
+| `--fail-if-blocked` | Exit with status 3 when a page is blocked, for a CI check that a target can still be scraped |
 | `--version` | Print the version |
 | `--help` | Print this help |
 

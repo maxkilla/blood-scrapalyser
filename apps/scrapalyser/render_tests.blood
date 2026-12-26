@@ -110,3 +110,16 @@ test "private hosts are refused without the flag" {
     let allowed = Options { urls: ["x"], allow_private: true }
     assert (try refuse_private_host(allowed, std.url.parse("http://127.0.0.1/")?)).is_ok()
 }
+
+test "exit codes for --fail-if-blocked" {
+    let ok = sample_report("https://a.test/")
+    let blocked = sample_report("https://b.test/")
+    blocked.blocked = true
+    let fine: Vec<OutputItem> = [.Report(ok.clone())]
+    let with_block: Vec<OutputItem> = [.Report(ok.clone()), .Report(blocked.clone())]
+    let with_error: Vec<OutputItem> = [.Report(blocked.clone()), .Error { url: "https://c.test/", message: "timeout exceeded" }]
+    assert exit_code(fine, true) == 0
+    assert exit_code(with_block, false) == 0
+    assert exit_code(with_block, true) == EXIT_BLOCKED
+    assert exit_code(with_error, true) == 1
+}

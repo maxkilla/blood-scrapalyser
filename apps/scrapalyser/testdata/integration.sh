@@ -29,6 +29,13 @@ echo "$out" | grep -qx "Blocked: yes (firewall_rule, code 1020, cf-ray 8abc-SJC)
 echo "$out" | grep -qx "Sitemap: blocked by antibot" || fail "blocked sitemap"
 echo "$out" | grep -qx "Antibot: Cloudflare (all: Cloudflare)" || fail "block blamed on the cdn"
 
+# --fail-if-blocked: status 3 on a blocked page, 0 when every page can be scraped.
+set +e
+"$bin" "$base/" "$base/blocked" --allow-private-network --fail-if-blocked >/dev/null; code=$?
+set -e
+[ $code -eq 3 ] || fail "--fail-if-blocked on a blocked page: $code"
+"$bin" "$base/" "$base/cdn" --allow-private-network --fail-if-blocked >/dev/null || fail "--fail-if-blocked on scrapeable pages"
+
 # Behind Cloudflare with nothing challenged: a CDN, not an antibot.
 out=$("$bin" "$base/cdn" --allow-private-network)
 echo "$out" | grep -qx "Antibot: none (all: )" || fail "cdn is not antibot: $out"

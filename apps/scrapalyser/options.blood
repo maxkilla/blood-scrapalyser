@@ -33,6 +33,8 @@ Options:
   --save-dir DIR            write one report per URL into DIR
   --user-agent TEXT         User-Agent header (default: a Chrome-like one)
   --allow-private-network   allow private and loopback addresses
+  --fail-if-blocked         exit with status 3 when a page is blocked, so a pipeline can
+                            check that a site can still be scraped
   --version                 print the version
   --help                    print this help
 
@@ -48,7 +50,8 @@ Page options, for fetch and parse:
   JSON and Markdown treat HTTP errors and antibot pages as failures; the other
   formats print the page and warn.
 
-Exit status: 0 on success, 1 on failure, 2 for a command line error.
+Exit status: 0 on success, 1 on failure, 2 for a command line error, 3 when
+--fail-if-blocked is given and a page is blocked (a failure still gives 1).
 
 """
 
@@ -75,7 +78,12 @@ pub struct Options {
     pub save_dir: Option<str> = .None
     pub user_agent: str = ""
     pub allow_private: bool = false
+    /// Exit with [[EXIT_BLOCKED]] when a scanned page is blocked.
+    pub fail_if_blocked: bool = false
 }
+
+/// The exit status for a blocked page under --fail-if-blocked.
+pub const EXIT_BLOCKED: u8 = 3
 
 pub enum Command {
     Help
@@ -99,7 +107,7 @@ priv fn page_only(flag: str) -> bool {
     flag == "--dump" || flag == "--markdown" || flag == "--select" || flag == "--require" || flag == "--output"
 }
 priv fn scan_only(flag: str) -> bool {
-    flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers"
+    flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers" || flag == "--fail-if-blocked"
 }
 
 /// The options the MCP server takes: those that shape every request.
@@ -170,6 +178,7 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                 "--require" => { if v.trim().is_empty() { fail usage("--require needs a CSS selector") }; o.require = .Some(v.clone()) }
                 "--output" => { if v.is_empty() { fail usage("--output needs a file") }; o.output = .Some(v.clone()) }
                 "--allow-private-network" => o.allow_private = true
+                "--fail-if-blocked" => o.fail_if_blocked = true
                 "--proxy" => o.proxy = .Some(v)
                 "--save" => o.save = .Some(v)
                 "--save-dir" => o.save_dir = .Some(v)

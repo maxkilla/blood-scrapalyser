@@ -90,7 +90,7 @@ priv fn run(o: Options) -> u8
             items = std.tasks.for_n_bounded(o.urls.len(), o.workers) { i => scan_url(client, o, o.urls[i]) }
         }
     }
-    let code: u8 = if items.any({ i => i is .Error { .. } }) { 1 } else { 0 }
+    let code = exit_code(items, o.fail_if_blocked)
     let output = if o.json { render_json(items) } else { render_text(items) }
     if print(output) != 0 { code = 1 }
     if o.save is .Some(path) {
@@ -113,4 +113,11 @@ priv fn run(o: Options) -> u8
         }
     }
     code
+}
+
+/// 1 when a URL failed; otherwise 3 when asked to fail on a blocked page and one was; otherwise 0.
+pub fn exit_code(items: Vec<OutputItem>, fail_if_blocked: bool) -> u8 {
+    if items.any({ i => i is .Error { .. } }) { return 1 }
+    if fail_if_blocked && items.any({ i => match i { .Report(r) => r.blocked, _ => false } }) { return EXIT_BLOCKED }
+    0
 }

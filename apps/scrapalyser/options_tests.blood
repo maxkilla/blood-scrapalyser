@@ -93,3 +93,10 @@ test "page options and scan options stay apart" {
     assert refused(["parse", "-"])
     assert refused(["fetch"])
 }
+
+test "--fail-if-blocked is for a scan" {
+    assert run_of(["https://a.test", "--fail-if-blocked"])?.fail_if_blocked
+    assert !run_of(["https://a.test"])?.fail_if_blocked
+    assert refused(["fetch", "https://a.test", "--fail-if-blocked"])
+    assert refused(["mcp", "--fail-if-blocked"])
+}
