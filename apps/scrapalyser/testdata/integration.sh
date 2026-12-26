@@ -23,6 +23,12 @@ echo "$out" | grep -qx "Rate limit: detected (limit: 60, remaining: none, reset:
 out=$("$bin" "$base/blocked" --allow-private-network)
 echo "$out" | grep -qx "Blocked: yes (firewall_rule, code 1020, cf-ray 8abc-SJC)" || fail "blocking"
 echo "$out" | grep -qx "Sitemap: blocked by antibot" || fail "blocked sitemap"
+echo "$out" | grep -qx "Antibot: Cloudflare (all: Cloudflare)" || fail "block blamed on the cdn"
+
+# Behind Cloudflare with nothing challenged: a CDN, not an antibot.
+out=$("$bin" "$base/cdn" --allow-private-network)
+echo "$out" | grep -qx "Antibot: none (all: )" || fail "cdn is not antibot: $out"
+echo "$out" | grep -qx "CDN: Cloudflare" || fail "cdn line: $out"
 
 out=$("$bin" "$base/account" --allow-private-network)
 echo "$out" | grep -qx "Login wall: detected: redirect (login available: true)" || fail "login redirect"

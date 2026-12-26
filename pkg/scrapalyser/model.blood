@@ -54,6 +54,8 @@ pub struct Report {
     pub blocked: bool
     pub blocking: Option<BlockingInfo>
     pub antibot: AntibotInfo
+    /// CDNs the response came through, such as Cloudflare: not bot protection by themselves.
+    pub cdn: Vec<str> = []
     pub technology: Option<str>
     pub js_required: Option<bool>
     pub api: Option<ApiInfo>

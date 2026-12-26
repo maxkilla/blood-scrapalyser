@@ -11,33 +11,61 @@ priv fn finds(headers: Vec<(str, str)>, cookies: Vec<(str, str)>, page: str, exp
 }
 
 test "antibot signatures" {
-    assert finds([("cf-ray", "x")], [], "", "Cloudflare")
+    assert finds([("cf-mitigated", "challenge")], [], "", "Cloudflare")
+    assert finds([], [("cf_clearance", "x")], "", "Cloudflare")
+    assert finds([], [], "<script>window._cf_chl_opt={cvId:'3'}</script>", "Cloudflare")
     assert finds([], [], "<script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\"></script>", "Cloudflare Turnstile")
     assert finds([], [("datadome", "x")], "", "DataDome")
     assert finds([], [("_px3", "x")], "", "PerimeterX")
-    assert finds([("akamai-grn", "0.54c8c217")], [], "", "Akamai")
     assert finds([], [("_abck", "x")], "", "Akamai")
     assert finds([("x-kpsdk-ct", "x")], [], "", "Kasada")
     assert finds([], [("kp_uidz", "x")], "", "Kasada")
     assert finds([], [("incap_ses_123_456", "x")], "", "Imperva")
     assert finds([("x-sucuri-id", "1")], [], "", "Sucuri")
     assert finds([], [("_fs_ch_st_fsbmuei20mquijb9", "x")], "", "Fastly")
-    assert finds([("x-amz-cf-id", "x")], [], "", "AWS WAF / CloudFront")
+    assert finds([("x-amzn-waf-action", "challenge")], [], "", "AWS WAF")
+    assert finds([], [("aws-waf-token", "x")], "", "AWS WAF")
     assert finds([], [], "<script src=\"/recaptcha/api.js\"></script>", "reCAPTCHA")
     assert finds([], [], "<script src=\"https://js.hcaptcha.com/1/api.js\"></script>", "hCaptcha")
 }
 
 test "turnstile only with its script" {
-    assert ab([("cf-ray", "x")], [("__cf_bm", "y")], "").all == ["Cloudflare"]
+    assert ab([("cf-mitigated", "challenge")], [("__cf_bm", "y")], "").all == ["Cloudflare"]
+}
+
+test "cdn presence alone is not an antibot" {
+    assert !ab([("cf-ray", "x"), ("server", "cloudflare")], [("__cf_bm", "y"), ("_cfuvid", "z")], "<p>Example Domain</p>").detected
+    assert !ab([("akamai-grn", "0.54c8c217")], [], "").detected
+    assert !ab([("x-amz-cf-id", "x")], [], "").detected
+    // Bot Fight Mode's passive detection script is not a challenge either.
+    assert !ab([("cf-ray", "x")], [], "<script src=\"/cdn-cgi/challenge-platform/scripts/jsd/main.js\"></script>").detected
+}
+
+test "cdns are named on their own" {
+    assert detect_cdn([("cf-ray", "x")], []) == ["Cloudflare"]
+    assert detect_cdn([("server", "cloudflare")], []) == ["Cloudflare"]
+    assert detect_cdn([], [("__cf_bm", "x")]) == ["Cloudflare"]
+    assert detect_cdn([("akamai-grn", "0.5")], []) == ["Akamai"]
+    assert detect_cdn([("via", "1.1 abc.cloudfront.net (CloudFront)"), ("x-amz-cf-pop", "SFO5")], []) == ["CloudFront"]
+    assert detect_cdn([("x-fastly-request-id", "x")], []) == ["Fastly"]
+    assert detect_cdn([("server", "nginx")], []).is_empty()
+}
+
+test "a block is blamed on the cdn only when no antibot is named" {
+    let none = AntibotInfo { detected: false, name: .None, all: [] }
+    assert blame_block_on_cdn(none, ["Cloudflare"]).name is .Some("Cloudflare")
+    let dd = AntibotInfo { detected: true, name: .Some("DataDome"), all: ["DataDome"] }
+    assert blame_block_on_cdn(dd, ["Cloudflare"]).all == ["DataDome"]
+    assert !blame_block_on_cdn(AntibotInfo { detected: false, name: .None, all: [] }, []).detected
 }
 
 test "turnstile hides plain cloudflare" {
-    let r = ab([("cf-ray", "x")], [], "<script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\"></script>")
+    let r = ab([("cf-mitigated", "challenge")], [], "<script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\"></script>")
     assert r.all == ["Cloudflare Turnstile"] && r.name is .Some("Cloudflare Turnstile")
 }
 
 test "all antibots are listed in signature order" {
-    let r = ab([("cf-ray", "x")], [("_px3", "y")], "")
+    let r = ab([("cf-mitigated", "challenge")], [("_px3", "y")], "")
     assert r.all == ["Cloudflare", "PerimeterX"] && r.name is .Some("Cloudflare")
 }
 

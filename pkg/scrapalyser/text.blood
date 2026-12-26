@@ -26,6 +26,7 @@ pub fn render_text(r: Report) -> str {
         .None => lines.push(if r.blocked { "Blocked: yes" } else { "Blocked: no" })
     }
     lines.push("Antibot: ${or_none(r.antibot.name)} (all: ${std.text.join(r.antibot.all, ", ")})")
+    lines.push("CDN: ${if r.cdn.is_empty() { "none" } else { std.text.join(r.cdn, ", ") }}")
     if r.blocked {
         lines.push("Technology: $BLOCKED")
         lines.push("JS required: $BLOCKED")

@@ -23,6 +23,8 @@ PAGES = {
         b'<?xml version="1.0"?><OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/"><ShortName>Parts</ShortName>'
         b'<Url type="text/html" template="http://127.0.0.1:8765/find?q={searchTerms}&amp;lang=en&amp;from=os"/></OpenSearchDescription>'),
   "/blockedsearch": (200, {"Content-Type": "text/html"}, b'<form action="/blocked"><input type="search" name="q"></form>'),
+  "/cdn": (200, {"Content-Type": "text/html", "cf-ray": "8f1e-SJC", "Server": "cloudflare", "cf-cache-status": "HIT"},
+        b"<html><head><title>Example Domain</title></head><body><h1>Example Domain</h1><p>For use in examples.</p></body></html>"),
   "/blocked": (403, {"Content-Type": "text/html", "cf-ray": "8abc-SJC", "Server": "cloudflare"}, b"<title>Attention Required!</title>error code: 1020"),
 }
 class H(http.server.BaseHTTPRequestHandler):

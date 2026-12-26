@@ -6,19 +6,20 @@ namespace scrapalyser
 pub fn scan(input: ScanInput) -> Report {
     let blocked = is_blocked(input.status, input.headers, input.tree, input.html)
     let antibot = detect_antibot(input.headers, input.cookies, input.tree)
+    let cdn = detect_cdn(input.headers, input.cookies)
     let rate_limit = detect_rate_limit(input.headers)
     if blocked {
         return Report {
             url: input.url.clone(), scanned_at: input.scanned_at.clone(), status: input.status, blocked: true
             blocking: .Some(diagnose(input.status, input.headers, input.tree, input.html))
-            antibot, technology: .None, js_required: .None, api: .None, embedded_data: .None
+            antibot: blame_block_on_cdn(antibot, cdn), cdn, technology: .None, js_required: .None, api: .None, embedded_data: .None
             robots_txt: .None, sitemap: .None, rate_limit, login_wall: .None, proxy: .None
         }
     }
     Report {
         url: input.url.clone(), scanned_at: input.scanned_at.clone(), status: input.status, blocked: false
         blocking: .None
-        antibot
+        antibot, cdn
         technology: .Some(detect_technology(input.final_url, input.headers, input.tree, input.html))
         js_required: .Some(detect_js_required(input.tree))
         api: .Some(detect_api(input.headers, input.tree))

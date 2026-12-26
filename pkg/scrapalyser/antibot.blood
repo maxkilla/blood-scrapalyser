@@ -13,24 +13,63 @@ priv fn sig(name: str, move headers: Vec<str>, move cookies: Vec<str>, move scri
     Signature { name: name.clone(), headers, cookies, scripts }
 }
 
-/// In upstream order: the first match is the report's `name`.
+/// In upstream order: the first match is the report's `name`. Each entry is evidence that the
+/// product is checking or challenging clients, not only that the site sits behind it: a CDN's
+/// everyday headers and cookies are in [[detect_cdn]] instead.
 priv fn signatures() -> Vec<Signature> {
     [
-        // Script only: cf-ray and __cf_bm are on every Cloudflare site.
         sig("Cloudflare Turnstile", [], [], ["challenges.cloudflare.com/turnstile"]),
-        sig("Cloudflare", ["cf-ray"], ["__cfduid", "__cf_bm"], []),
+        // cf-ray and __cf_bm are on every Cloudflare site: only a challenge counts here. cf_clearance
+        // is the cookie a passed challenge leaves.
+        sig("Cloudflare", ["cf-mitigated"], ["cf_clearance"], ["_cf_chl_opt", "/cdn-cgi/challenge-platform/h/"]),
         sig("DataDome", ["x-datadome"], ["dd_at", "datadome"], ["datadome.co"]),
         sig("PerimeterX", [], ["_px", "_pxhd", "_pxde"], ["px.js", "client.perimeterx.net"]),
-        sig("Akamai", ["akamai-grn", "akamai-request-bc"], ["ak_bmsc", "bm_sz", "_abck", "bm_sv", "_bman", "akavpau_"], []),
+        // Bot Manager's cookies; akamai-grn is the CDN.
+        sig("Akamai", [], ["ak_bmsc", "bm_sz", "_abck", "bm_sv", "_bman", "akavpau_"], []),
         sig("Kasada", ["x-kpsdk-ct", "x-kpsdk-r", "x-kpsdk-c"], ["kp_uidz", "tkrm_alpekz"], ["kkrta", "kasada.io", "x-kpsdk-im", "/ips.js"]),
         sig("Imperva", ["x-iinfo", "x-cdn-forward"], ["incap_ses", "visid_incap", "nlbi_"], ["imperva.com", "incapsula.com"]),
         // Fastly Bot Management client challenge: short-lived _fs_ch_st_* / _fs_ch_cp_* cookies.
         sig("Fastly", [], ["_fs_ch_"], []),
-        sig("AWS WAF / CloudFront", ["x-amz-cf-id", "x-amzn-waf-action"], ["aws-waf-token"], ["awswaf.com"]),
+        // x-amz-cf-id is CloudFront, the CDN.
+        sig("AWS WAF", ["x-amzn-waf-action"], ["aws-waf-token"], ["awswaf.com"]),
         sig("Sucuri", ["x-sucuri-id", "x-sucuri-cache"], [], ["sucuri.net"]),
         sig("reCAPTCHA", [], [], ["/recaptcha/", "recaptcha.net"]),
         sig("hCaptcha", [], [], ["hcaptcha.com"]),
     ]
+}
+
+priv struct CdnSignature {
+    name: str
+    headers: Vec<str>
+    cookies: Vec<str>
+    /// Substrings of the lowercased `server` or `via` header.
+    servers: Vec<str>
+}
+
+priv fn cdn_signatures() -> Vec<CdnSignature> {
+    [
+        CdnSignature { name: "Cloudflare", headers: ["cf-ray", "cf-cache-status"], cookies: ["__cf_bm", "__cfduid", "_cfuvid"], servers: ["cloudflare"] }
+        CdnSignature { name: "Akamai", headers: ["akamai-grn", "akamai-request-bc", "x-akamai-transformed"], cookies: [], servers: ["akamaighost", "akamainetstorage"] }
+        CdnSignature { name: "CloudFront", headers: ["x-amz-cf-id", "x-amz-cf-pop"], cookies: [], servers: ["cloudfront"] }
+        CdnSignature { name: "Fastly", headers: ["x-fastly-request-id"], cookies: [], servers: [] }
+    ]
+}
+
+/// The CDNs a response came through. Being behind one says nothing about bot protection.
+pub fn detect_cdn(headers: Vec<(str, str)>, cookies: Vec<(str, str)>) -> Vec<str> {
+    let server = std.text.ascii_lower_str("${first_value(headers, "server") ?? ""} ${first_value(headers, "via") ?? ""}")
+    let found: Vec<str> = []
+    for c in cdn_signatures() {
+        let hit = c.headers.any({ h => has_name(headers, h) }) || cookie_matches(cookies, c.cookies) || c.servers.any({ s => server.contains(s) })
+        if hit { found.push(c.name.clone()) }
+    }
+    found
+}
+
+/// A blocked response names no antibot of its own: the CDN it came through did the blocking.
+pub fn blame_block_on_cdn(antibot: AntibotInfo, cdn: Vec<str>) -> AntibotInfo {
+    if antibot.detected || cdn.is_empty() { return antibot.clone() }
+    AntibotInfo { detected: true, name: .Some(cdn[0].clone()), all: cdn.clone() }
 }
 
 /// Headers that point to a custom or unknown protection.
@@ -100,6 +139,7 @@ pub fn detect_antibot(headers: Vec<(str, str)>, cookies: Vec<(str, str)>, tree: 
         if header_hit || cookie_hit || script_hit { found.push(s.name.clone()) }
         for c in s.cookies { known.push(c.clone()) }
     }
+    for c in cdn_signatures() { for k in c.cookies { known.push(k.clone()) } }
     // "Cloudflare Turnstile" already says Cloudflare.
     if found.contains("Cloudflare Turnstile") && found.contains("Cloudflare") {
         found = found.filter { n => n != "Cloudflare" }
