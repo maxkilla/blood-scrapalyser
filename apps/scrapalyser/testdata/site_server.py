@@ -43,6 +43,12 @@ class H(http.server.BaseHTTPRequestHandler):
                     '<a href="/find?q=x&page=2">Next</a></main><footer><a href="/about">About us</a></footer></body></html>' % links).encode()
             self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body)))
             self.end_headers(); self.wfile.write(body); return
+        if p == '/members':
+            if 'session=letmein' in (self.headers.get('Cookie') or ''):
+                body = b'<html><body><h1>Members</h1><p>Welcome back.</p></body></html>'
+                self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body)))
+                self.end_headers(); self.wfile.write(body); return
+            self.send_response(302); self.send_header("Location", "/login?next=/members"); self.send_header("Content-Length", "0"); self.end_headers(); return
         if p not in PAGES:
             self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
         code, hdrs, body = PAGES[p]

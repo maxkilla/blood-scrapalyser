@@ -32,6 +32,10 @@ Options:
   --save PATH               write the report of a single URL to PATH
   --save-dir DIR            write one report per URL into DIR
   --user-agent TEXT         User-Agent header (default: a Chrome-like one)
+  --cookie "name=value"     a cookie for the site of each URL, for pages behind a login.
+                            Can be repeated, or join several with ;
+  --cookies FILE            a browser's cookies, as its JSON export or a cookies.txt; each
+                            goes only to its own domain
   --allow-private-network   allow private and loopback addresses
   --fail-if-blocked         exit with status 3 when a page is blocked, so a pipeline can
                             check that a site can still be scraped
@@ -39,15 +43,23 @@ Options:
   --help                    print this help
 
 Page options, for fetch and parse:
-  --dump FORMAT             html (default), text, content, links, json or markdown
+  --dump FORMAT             html (default), text, content, links, json, markdown or
+                            accessibility
   --json                    the page as one JSON value: title, text, headings, links,
                             images, meta, JSON-LD and tables. Same as --dump json
   --markdown                the page as Markdown. Same as --dump markdown
+  --accessibility           the accessibility tree: role, name, ARIA states and tabindex
+                            of each element. Same as --dump accessibility
   --select CSS              print only the elements that match
   --require CSS             fail before printing if no element matches
   --output FILE, -o FILE    write to FILE instead of standard output
-  fetch also takes --proxy, --timeout, --user-agent and --allow-private-network.
-  JSON and Markdown treat HTTP errors and antibot pages as failures; the other
+  --browser                 fetch only: open the page in Chrome without a window, for pages
+                            that need JavaScript. Needs Python 3.11+, Playwright for Python,
+                            Chrome, and scrapalyser-browser.py next to scrapalyser
+  --show-browser            like --browser, in a window, to pass a verification by hand
+  fetch also takes --proxy, --timeout, --user-agent, --cookie, --cookies and
+  --allow-private-network.
+  JSON, Markdown and accessibility treat HTTP errors and antibot pages as failures; the other
   formats print the page and warn.
 
 Exit status: 0 on success, 1 on failure, 2 for a command line error, 3 when
@@ -78,6 +90,14 @@ pub struct Options {
     pub save_dir: Option<str> = .None
     pub user_agent: str = ""
     pub allow_private: bool = false
+    /// fetch: open the page in Chrome through the helper, with or without a window.
+    pub browser: bool = false
+    pub show_browser: bool = false
+    /// `--cookie` pairs, sent to the host of each URL.
+    pub cookies: Vec<(str, str)> = []
+    pub cookie_file: Option<str> = .None
+    /// The cookies of `cookie_file`, read by the command before it starts.
+    pub brought: Vec<(net.CookieInfo, bool)> = []
     /// Exit with [[EXIT_BLOCKED]] when a scanned page is blocked.
     pub fail_if_blocked: bool = false
 }
@@ -98,13 +118,13 @@ priv fn usage(message: str) -> UsageError { UsageError { message: message.clone(
 
 /// Options that take a value.
 priv fn takes_value(flag: str) -> bool {
-    flag == "--proxy" || flag == "--timeout" || flag == "--workers" || flag == "--save" || flag == "--save-dir" || flag == "--user-agent" || flag == "--search"
+    flag == "--proxy" || flag == "--timeout" || flag == "--workers" || flag == "--cookie" || flag == "--cookies" || flag == "--save" || flag == "--save-dir" || flag == "--user-agent" || flag == "--search"
         || flag == "--dump" || flag == "--select" || flag == "--require" || flag == "--output"
 }
 
 /// Options that only fetch and parse take, and those that only a scan takes.
 priv fn page_only(flag: str) -> bool {
-    flag == "--dump" || flag == "--markdown" || flag == "--select" || flag == "--require" || flag == "--output"
+    flag == "--dump" || flag == "--markdown" || flag == "--accessibility" || flag == "--browser" || flag == "--show-browser" || flag == "--select" || flag == "--require" || flag == "--output"
 }
 priv fn scan_only(flag: str) -> bool {
     flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers" || flag == "--fail-if-blocked"
@@ -112,7 +132,7 @@ priv fn scan_only(flag: str) -> bool {
 
 /// The options the MCP server takes: those that shape every request.
 priv fn mcp_option(flag: str) -> bool {
-    flag == "--proxy" || flag == "--timeout" || flag == "--user-agent" || flag == "--allow-private-network" || flag == "--help" || flag == "--version"
+    flag == "--proxy" || flag == "--timeout" || flag == "--user-agent" || flag == "--allow-private-network" || flag == "--cookie" || flag == "--cookies" || flag == "--help" || flag == "--version"
 }
 
 /// Reads the arguments after the program's name. `env_proxy` is `$SCRAPALYSER_PROXY`, used without `--proxy`.
@@ -170,8 +190,11 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                 "--version" => return .Version
                 "--json" => { o.json = true; o.dump = .Json }
                 "--markdown" => o.dump = .Markdown
+                "--accessibility" => o.dump = .Accessibility
+                "--browser" => o.browser = true
+                "--show-browser" => { o.browser = true; o.show_browser = true }
                 "--dump" => {
-                    let .Some(d) = dump.dump_named(v) else { fail usage("--dump takes html, text, content, links, json or markdown") }
+                    let .Some(d) = dump.dump_named(v) else { fail usage("--dump takes html, text, content, links, json, markdown or accessibility") }
                     o.dump = d
                 }
                 "--select" => { if v.trim().is_empty() { fail usage("--select needs a CSS selector") }; o.select = .Some(v.clone()) }
@@ -183,6 +206,11 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                 "--save" => o.save = .Some(v)
                 "--save-dir" => o.save_dir = .Some(v)
                 "--user-agent" => o.user_agent = v
+                "--cookie" => {
+                    let .Some(pairs) = cookie_pairs_of(v) else { fail usage("--cookie takes \"name=value\"") }
+                    for p in pairs { o.cookies.push(p.clone()) }
+                }
+                "--cookies" => { if v.is_empty() { fail usage("--cookies needs a file") }; o.cookie_file = .Some(v.clone()) }
                 "--search" => {
                     if v.trim().is_empty() { fail usage("--search needs some words to search for") }
                     o.search = .Some(v.trim())
@@ -212,6 +240,13 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
     if o.mode is .Fetch || o.mode is .Parse {
         if o.urls.len() > 1 { fail usage("$name takes a single URL") }
         if o.mode is .Parse && o.proxy is .Some(_) { fail usage("--proxy is not for parse, which makes no requests") }
+        if o.mode is .Parse && (!o.cookies.is_empty() || o.cookie_file.is_some()) { fail usage("cookies are not for parse, which makes no requests") }
+        if o.browser {
+            if o.mode is .Parse { fail usage("--browser is for fetch") }
+            if o.proxy is .Some(_) || !o.cookies.is_empty() || o.cookie_file.is_some() || o.allow_private || o.user_agent != default_agent {
+                fail usage("--browser uses Chrome's own network, so it cannot use --proxy, cookies, --user-agent or --allow-private-network")
+            }
+        }
         if o.urls[0] == "-" { fail usage("give the page's URL; parse reads the HTML from standard input") }
     }
     if o.save.is_some() && o.save_dir.is_some() { fail usage("--save and --save-dir cannot be used together") }

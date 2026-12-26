@@ -1,0 +1,142 @@
+/// What the accessibility tree reads of a page: its address, title and tree, the labels that name
+/// form fields, and the controls with the `<label>` around each. A reduced form of Vein's
+/// `Document`, from `apps/vein/document.blood`, without its session refs.
+namespace dump
+
+@derive(Copy)
+priv struct Control {
+    id: dom.NodeId
+    /// The `<label>` around it.
+    label: Option<dom.NodeId>
+}
+
+priv struct Document {
+    url: std.url.Url
+    title: str
+    tree: dom.DomTree
+    controls: Vec<Control>
+    /// The first `<label for>` of each id.
+    labels: Map<str, dom.NodeId>
+}
+
+/// How much of a value, an address or the text of an option is shown.
+priv const MAX_VALUE: u64 = 1_000
+
+priv fn read_document(tree: dom.DomTree, url: std.url.Url) -> Document {
+    let labels: Map<str, dom.NodeId> = Map.new()
+    let controls = find_controls(tree, mut labels)
+    let title = match first_named(tree, "title") { .Some(t) => std.text.join(std.text.split_whitespace(tree.text_content(t)), " "), .None => "" }
+    Document { url: url.clone(), title, tree: tree.clone(), controls, labels }
+}
+
+priv fn first_named(t: dom.DomTree, local: str) -> Option<dom.NodeId> {
+    let root = t.document()
+    let cur: Option<dom.NodeId> = t.next_in_subtree(root, root)
+    while cur is .Some(id) {
+        if t.node(id) is .Some(n) {
+            if n.is_html(local) { return .Some(id) }
+        }
+        cur = t.next_in_subtree(root, id)
+    }
+    .None
+}
+
+/// Refs are a session's; a single page has none.
+priv fn ref_of(d: Document, at: u64) -> str { "" }
+
+/// One walk over the page, without what a reader does not see. It also notes the labels.
+priv fn find_controls(t: dom.DomTree, mut labels: Map<str, dom.NodeId>) -> Vec<Control> {
+    let controls: Vec<Control> = []
+    // Each node with the label around it.
+    let todo: Vec<Control> = [Control { id: t.document(), label: .None }]
+    while todo.try_pop() is .Some(at) {
+        let .Some(node) = t.node(at.id) else { continue }
+        let inside = at.label
+        if node.as_element() is .Some(q) {
+            let name: str = q.local.clone()
+            if is_left_out(node, name) { continue }
+            if name == "label" {
+                inside = .Some(at.id)
+                if node.get_attribute("for") is .Some(target) && labels.lookup(target.to_owned()) is .None { labels.insert(target.to_owned(), at.id) }
+            }
+            if is_control(node, name) { controls.push(at) }
+        }
+        let child = node.last_child
+        while child is .Some(c) {
+            todo.push(Control { id: c, label: inside })
+            child = match t.node(c) { .Some(n) => n.prev_sibling, .None => .None }
+        }
+    }
+    controls
+}
+
+priv fn is_control(node: dom.Node, name: str) -> bool {
+    match name {
+        "button" | "select" | "textarea" => return true
+        "input" => return input_type(node) != "hidden"
+        "a" => if node.get_attribute("href") is .Some(_) { return true }
+        _ => ()
+    }
+    if node.get_attribute("onclick") is .Some(_) { return true }
+    if node.get_attribute("tabindex") is .Some(at) && at.trim() != "-1" { return true }
+    match declared_role(node) {
+        "button" | "link" | "checkbox" | "tab" | "menuitem" | "option" => true
+        _ => false
+    }
+}
+
+/// The type of an `<input>`. An absent one is a text field.
+priv fn input_type(node: dom.Node) -> str {
+    let kind = attribute(node, "type").trim()
+    if kind.is_empty() { "text" } else { std.text.ascii_lower_str(kind) }
+}
+
+priv fn attribute(node: dom.Node, name: str) -> str {
+    match node.get_attribute(name) { .Some(v) => v.to_owned(), .None => "" }
+}
+
+priv fn declared_role(node: dom.Node) -> str {
+    let .Some(text) = node.get_attribute("role") else { return "" }
+    let word = text.trim()
+    let end: u64 = 0
+    while end < word.len() && std.text.is_ascii_lower(word.byte(end)) { end += 1 }
+    if end > 30 || end < word.len() && word.byte(end) != ' ' { return "" }
+    word[..end].clone()
+}
+
+/// The accessibility tree of a whole page, or of the elements `select` matches. Ends after `max` bytes.
+pub fn accessibility_tree(tree: dom.DomTree, url: std.url.Url, roots: Vec<dom.NodeId>, max: u64) -> str {
+    let d = read_document(tree, url)
+    let from: Vec<dom.NodeId> = if roots.is_empty() { [tree.document()] } else { roots.clone() }
+    accessibility(d, from, false, max)
+}
+
+priv const MAX_NAME: u64 = 80
+
+priv fn quoted(text: str) -> str { std.json.encode(text) }
+
+priv fn has_attribute(t: dom.DomTree, id: dom.NodeId, name: str) -> bool {
+    match t.node(id) { .Some(n) => n.get_attribute(name) is .Some(_), .None => false }
+}
+
+priv fn is_tickable(node: dom.Node) -> bool {
+    if !node.is_html("input") { return false }
+    let kind = input_type(node)
+    kind == "checkbox" || kind == "radio"
+}
+
+priv fn value_of(t: dom.DomTree, id: dom.NodeId) -> str {
+    let .Some(node) = t.node(id) else { return "" }
+    if node.is_html("textarea") { return t.text_content(id) }
+    if node.is_html("input") { return if input_type(node) == "password" { "" } else { attribute(node, "value") } }
+    if !node.is_html("select") { return "" }
+    let options = t.select_options(id) ?? []
+    let chosen: Option<dom.NodeId> = options.get_cloned(0)
+    for o in options { if has_attribute(t, o, "selected") { chosen = .Some(o) } }
+    match chosen { .Some(o) => option_value(t, o), .None => "" }
+}
+
+priv fn option_value(t: dom.DomTree, id: dom.NodeId) -> str {
+    let .Some(node) = t.node(id) else { return "" }
+    match node.get_attribute("value") { .Some(v) => v.to_owned(), .None => single_line(t.text_content(id)) }
+}

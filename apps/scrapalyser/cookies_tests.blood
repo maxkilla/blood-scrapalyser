@@ -1,0 +1,46 @@
+namespace scrapapp
+
+test "cookies from a browser's JSON, wrapped or not" {
+    let list = "[{\"name\":\"sid\",\"value\":\"abc\",\"domain\":\".shop.test\",\"path\":\"/\",\"secure\":true,\"httpOnly\":true,\"expirationDate\":1900000000.5,\"sameSite\":\"lax\"},{\"name\":\"pref\",\"value\":\"1\",\"domain\":\"www.shop.test\",\"path\":\"/\",\"hostOnly\":true}]"
+    let found = cookies_in(list)
+    assert found.len() == 2
+    assert found[0].0.name == "sid" && found[0].0.domain == ".shop.test" && found[0].0.secure && found[0].0.http_only && !found[0].1
+    assert found[0].0.expires is .Some(1900000000)
+    assert found[1].1
+    assert cookies_in("{\"cookies\":$list}").len() == 2
+}
+
+test "cookies from a cookies.txt" {
+    let file = "# Netscape HTTP Cookie File\n.shop.test\tTRUE\t/\tFALSE\t0\tsid\tabc\n#HttpOnly_www.shop.test\tFALSE\t/account\tTRUE\t1900000000\ttoken\tq1\nbroken line\n"
+    let found = cookies_in(file)
+    assert found.len() == 2
+    assert found[0].0.name == "sid" && !found[0].1 && found[0].0.expires is .None
+    assert found[1].0.domain == "www.shop.test" && found[1].0.http_only && found[1].0.secure && found[1].1 && found[1].0.path == "/account"
+}
+
+test "only cookies that can be sent are kept" {
+    let (keep, left) = sendable_cookies("[{\"name\":\"ok\",\"value\":\"1\",\"domain\":\"a.test\"},{\"name\":\"bad\",\"value\":\"caf\u{e9}\",\"domain\":\"a.test\"}]")
+    assert keep.len() == 1 && left == 1
+}
+
+test "--cookie pairs" {
+    assert cookie_pairs_of("sid=abc") is .Some(_)
+    let .Some(p) = cookie_pairs_of("a=1; b = 2 ;") else { fail std.NotFound {} }
+    assert p.len() == 2 && p[1].0 == "b" && p[1].1 == "2"
+    assert cookie_pairs_of("novalue") is .None
+    assert cookie_pairs_of("=x") is .None
+}
+
+test "a jar sends brought cookies only to their own site" {
+    provide { std.sys.Host } {
+        let o = Options { cookies: [("sid", "abc")] }
+        o.brought = cookies_in(".other.test\tTRUE\t/\tFALSE\t0\tfar\tz\n")
+        let .Some(jar) = jar_for(o, "https://shop.test/members") else { fail std.NotFound {} }
+        let here = std.url.parse("https://shop.test/members")?
+        let sub = std.url.parse("https://www.shop.test/")?
+        let other = std.url.parse("https://www.other.test/")?
+        assert jar.get_cookie_header(here) == "sid=abc"
+        assert jar.get_cookie_header(sub) == "sid=abc"
+        assert jar.get_cookie_header(other) == "far=z"
+    }
+}

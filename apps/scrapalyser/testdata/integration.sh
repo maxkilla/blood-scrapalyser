@@ -139,6 +139,48 @@ m={x['id']:x for x in map(json.loads, sys.stdin.read().splitlines())}
 assert m[3]['result']['isError'] and 'private' in m[3]['result']['content'][0]['text'], m[3]
 " || fail "mcp keeps the private network guard: $out"
 
+# Cookies for a page behind a login: --cookie, a cookies.txt, and a file for another site.
+out=$("$bin" "$base/members" --allow-private-network)
+echo "$out" | grep -qx "Login wall: detected: redirect (login available: true)" || fail "members without a cookie: $out"
+out=$("$bin" "$base/members" --allow-private-network --cookie "session=letmein")
+echo "$out" | grep -qx "Login wall: none (login available: false)" || fail "members with --cookie: $out"
+cdir=$(mktemp -d)
+printf '127.0.0.1\tFALSE\t/\tFALSE\t0\tsession\tletmein\n' > "$cdir/c.txt"
+printf '[{"name":"session","value":"letmein","domain":"other.test","path":"/"}]' > "$cdir/other.json"
+out=$("$bin" "$base/members" --allow-private-network --cookies "$cdir/c.txt")
+echo "$out" | grep -qx "Login wall: none (login available: false)" || fail "members with --cookies: $out"
+out=$("$bin" fetch "$base/members" --allow-private-network --cookies "$cdir/c.txt" --dump text)
+echo "$out" | grep -q "Welcome back" || fail "fetch with --cookies: $out"
+out=$("$bin" "$base/members" --allow-private-network --cookies "$cdir/other.json")
+echo "$out" | grep -qx "Login wall: detected: redirect (login available: true)" || fail "a cookie of another site was sent: $out"
+rm -rf "$cdir"
+
+# fetch --browser: the plumbing around Chrome's helper, with a stand-in helper (no Chrome here).
+bdir=$(mktemp -d)
+cat > "$bdir/helper.py" <<'PY'
+import sys
+assert sys.argv[1] == "https://shop.test/app" and sys.argv[2] == "7", sys.argv
+sys.stdout.write("https://shop.test/app/home\n<html><head><title>App</title></head><body><h1>Rendered by JS</h1><a href=next>Next page</a></body></html>")
+PY
+out=$(SCRAPALYSER_BROWSER_HELPER="$bdir/helper.py" "$bin" fetch https://shop.test/app --browser --timeout 7 --dump links)
+[ "$out" = "https://shop.test/app/next" ] || fail "--browser output resolved on the final URL: $out"
+printf 'import sys\nprint("scrapalyser: Install Playwright for Python.", file=sys.stderr); sys.exit(1)\n' > "$bdir/fails.py"
+set +e
+SCRAPALYSER_BROWSER_HELPER="$bdir/fails.py" "$bin" fetch https://shop.test/app --browser >/dev/null 2>&1; code=$?
+err=$(SCRAPALYSER_BROWSER_HELPER="$bdir/nowhere.py" "$bin" fetch http://shop.test/ --browser 2>&1); code2=$?
+set -e
+[ $code -eq 1 ] || fail "--browser helper failure exit code: $code"
+[ $code2 -eq 1 ] && echo "$err" | grep -q "public HTTPS" || fail "--browser on plain http: $err"
+rm -rf "$bdir"
+
+# The accessibility tree, through fetch and parse.
+out=$("$bin" fetch "$base/shop" --allow-private-network --accessibility)
+printf '%s\n' "$out" | grep -q '^  - banner$' || fail "accessibility banner: $out"
+printf '%s\n' "$out" | grep -q '^      - searchbox' || fail "accessibility searchbox: $out"
+out=$(printf '<nav aria-label=Main><a href=/tea>Tea</a></nav>' | "$bin" parse https://shop.test/ --dump accessibility)
+printf '%s\n' "$out" | grep -qx '  - navigation "Main"' || fail "accessibility via parse: $out"
+printf '%s\n' "$out" | grep -qx '    - link "Tea" url="https://shop.test/tea"' || fail "accessibility link: $out"
+
 # fetch and parse: one page as html, text, links, JSON or Markdown.
 out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --dump links --select main)
 [ "$out" = "$(printf '%s\n' "$base/p/1" "$base/p/2" "$base/find?q=x&page=2")" ] || fail "fetch links: $out"

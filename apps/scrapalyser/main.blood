@@ -10,8 +10,19 @@ pub fn main() -> u8 {
             .Ok(.Version) => print("scrapalyser $VERSION\n")
             .Ok(.Run(asked)) => {
                 if asked.mode is .Parse { return parse_dump(asked) }
+                // Chrome has its own network: none of the native client's layers apply.
+                if asked.browser { return browser_dump(asked) }
                 let o = asked.clone()
                 if ssrf.env_allows_private_network() { o.allow_private = true }
+                if o.cookie_file is .Some(path) {
+                    let read: Option<str> = try std.sys.Fs.read_text(path)
+                    // Not the path, which may be a cookie when the option was mistaken for --cookie.
+                    let .Some(text) = read else { std.sys.Stdio.eprintln("scrapalyser: cannot read the file of --cookies"); return 1 }
+                    let (keep, left) = sendable_cookies(text)
+                    if keep.is_empty() { std.sys.Stdio.eprintln("scrapalyser: the file of --cookies holds no cookie"); return 1 }
+                    if left > 0 { std.sys.Stdio.eprintln("scrapalyser: left out $left cookies that cannot be sent") }
+                    o.brought = keep
+                }
                 // When a proxy is used, the GuardedProxy layer protects targets while
                 // allowing the proxy's own host to be private. Without a proxy or with
                 // --allow-private-network, use the normal Guarded layer.
@@ -47,8 +58,7 @@ priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
     needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.Random } {
     let scanned_at = std.time.format_rfc3339(std.sys.Clock.wall())
     let deadline = std.sys.Clock.now() + (o.timeout_s * 1_000_000_000.0).to_u64()
-    let made = try net.CookieJar.new()
-    let .Ok(jar) = made else { return .Error { url: url.clone(), message: "cannot make a cookie jar" } }
+    let .Some(jar) = jar_for(o, url) else { return .Error { url: url.clone(), message: "cannot make a cookie jar" } }
     let got = try fetch_page(client, deadline, o, url, mut jar)
     let fetched = match got {
         .Ok(f) => f

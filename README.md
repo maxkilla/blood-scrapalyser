@@ -40,6 +40,8 @@ From `USAGE`:
 | `--save PATH` | Write the report of a single URL to PATH |
 | `--save-dir DIR` | Write one report per URL into DIR |
 | `--user-agent TEXT` | User-Agent header (default: a Chrome-like one) |
+| `--cookie "name=value"` | A cookie for the site of each URL, for pages behind a login. Repeat it, or join several with `;` |
+| `--cookies FILE` | A browser's cookies, as its JSON export or a cookies.txt; each goes only to its own domain |
 | `--allow-private-network` | Allow private and loopback addresses |
 | `--fail-if-blocked` | Exit with status 3 when a page is blocked, for a CI check that a target can still be scraped |
 | `--version` | Print the version |
@@ -62,30 +64,45 @@ output.
 
 | Page option | What it does |
 |---|---|
-| `--dump html\|text\|content\|links\|json\|markdown` | Parsed HTML (default), visible text, DOM `textContent`, links, JSON or Markdown |
+| `--dump html\|text\|content\|links\|json\|markdown\|accessibility` | Parsed HTML (default), visible text, DOM `textContent`, links, JSON, Markdown or the accessibility tree |
 | `--json` | The page as one JSON value. Same as `--dump json` |
 | `--markdown` | Markdown. Same as `--dump markdown` |
+| `--accessibility` | The accessibility tree: role, name, ARIA states and tabindex of each element. Same as `--dump accessibility` |
 | `--select CSS` | Print only the elements that match |
 | `--require CSS` | Fail before printing if no element matches |
 | `--output FILE`, `-o FILE` | Write to a file |
 
-`fetch` also takes `--proxy`, `--timeout`, `--user-agent` and `--allow-private-network`. JSON and
-Markdown treat an HTTP error or an antibot page as a failure (exit 1); the other formats print the
+`fetch` also takes `--proxy`, `--timeout`, `--user-agent`, `--cookie`, `--cookies` and `--allow-private-network`. JSON,
+Markdown and accessibility treat an HTTP error or an antibot page as a failure (exit 1); the other formats print the
 page and warn on standard error. The text, Markdown and JSON code in `pkg/dump` is Vein's, under its
 licence (see `LICENSE-vein` and `NOTICE-vein`).
+
+## Pages that need JavaScript: fetch --browser
+
+`fetch --browser` opens the page in Chrome without a window and prints the DOM it built, in any
+`--dump` format; `--show-browser` opens a window, to pass a verification by hand. It runs Vein's
+helper, `scrapalyser-browser.py`, which must sit next to the binary (the CI artifact has both) or
+be named by `$SCRAPALYSER_BROWSER_HELPER`. It needs Python 3.11+, Playwright for Python and
+Google Chrome. Chrome uses its own network, through the helper's guard that only lets public HTTPS
+addresses through, so `--browser` takes no `--proxy`, cookies, `--user-agent` or
+`--allow-private-network`.
+
+```bash
+/tmp/scrapalyser fetch https://app.example/catalogue --browser --markdown
+```
 
 ## MCP server (for agents)
 
 `scrapalyser mcp` serves the scanner to an agent over the Model Context Protocol, one JSON-RPC
 message a line on standard input and output, so the agent can ask "can I scrape this, and how?"
-before it spends a browser on a site. It takes `--proxy`, `--timeout`, `--user-agent` and
-`--allow-private-network`, which apply to every call.
+before it spends a browser on a site. It takes `--proxy`, `--timeout`, `--user-agent`, `--cookie`,
+`--cookies` and `--allow-private-network`, which apply to every call.
 
 | Tool | Arguments | Returns |
 |---|---|---|
 | `scan` | `url`, optional `search` | The JSON report, ending in `verdict.strategy` with its reasons |
 | `search` | `url`, `query` | The site's own search results, with the page's verdict |
-| `fetch` | `url`, optional `format` (`markdown` by default, `text`, `content`, `links`, `json`, `html`), `select`, `max_chars` (20000 by default, 0 for all) | The page without a browser |
+| `fetch` | `url`, optional `format` (`markdown` by default, `text`, `content`, `links`, `json`, `accessibility`, `html`), `select`, `max_chars` (20000 by default, 0 for all) | The page without a browser |
 
 ```json
 { "mcpServers": { "scrapalyser": { "command": "/usr/local/bin/scrapalyser", "args": ["mcp"] } } }
