@@ -25,6 +25,36 @@ test "json output is an object for one URL and an array for several" {
     assert (try std.json.decode_value_bytes(std.bytes.of_str(both).view_of(), 64)).is_ok()
 }
 
+test "a json array keeps the input order" {
+    let items: Vec<OutputItem> = [.Report(sample_report("https://a.test/")), .Error { url: "https://b.test/", message: "boom" }, .Report(sample_report("https://c.test/"))]
+    let out = render_json(items)
+    let a = out.find("https://a.test/")?
+    let b = out.find("https://b.test/")?
+    let c = out.find("https://c.test/")?
+    assert a < b && b < c
+}
+
+test "cookies from the jar keep their values and lose their case" {
+    provide { std.sys.Host } {
+        let jar = net.CookieJar.new()?
+        let url = std.url.parse("https://shop.test/")?
+        let _ = jar.take_set_cookie("Session_ID=Abc123; Path=/", url)
+        let _ = jar.take_set_cookie("__cf_bm=xyz; Path=/", url)
+        let pairs = cookie_pairs(jar)
+        assert pairs.len() == 2
+        assert pairs.any({ p => p.0 == "session_id" && p.1 == "Abc123" })
+        assert pairs.any({ p => p.0 == "__cf_bm" && p.1 == "xyz" })
+    }
+}
+
+test "a failed side request is a status 0 placeholder" {
+    let p = placeholder("https://shop.test/sitemap.xml")
+    assert p.url == "https://shop.test/sitemap.xml" && p.status == 0 && p.text == "" && p.content_type == "" && !p.gzip_ok
+    assert !scrapalyser.is_valid_sitemap(p)
+    let none = no_side_results()
+    assert none.robots is .None && none.candidates.is_empty() && none.pages.is_empty() && none.declared_count == 0
+}
+
 test "save-dir file names" {
     let used: Vec<str> = []
     assert out_name(1, "https://www.shop.test/x", "json", mut used) == "001_www.shop.test.json"

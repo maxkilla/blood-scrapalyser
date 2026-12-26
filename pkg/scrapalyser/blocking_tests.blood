@@ -25,6 +25,22 @@ test "cloudflare error codes" {
     assert cf_case("error code: 1015", "rate_limited", "1015")
 }
 
+test "every cloudflare code maps to its reason" {
+    assert cf_case("error code: 1005", "ip_banned", "1005")
+    assert cf_case("error code: 1007", "ip_banned", "1007")
+    assert cf_case("error code: 1008", "ip_banned", "1008")
+    assert cf_case("error code: 1012", "firewall_rule", "1012")
+}
+
+test "strong markers, akamai references and weak markers" {
+    assert !blocked(200, [], "<p>hello</p>")
+    assert blocked(200, [], "<script>window._cf_chl_opt={}</script>${std.text.repeat("q", 3000)}")
+    assert blocked(200, [], "<p>Reference #18.5f3c3e17.1700000000.1a2b3c</p>${std.text.repeat("r", 3000)}")
+    assert blocked(200, [], "<title>Just a moment...</title>${std.text.repeat("s", 3000)}")
+    assert blocked(200, [], "<p>Just a moment</p>")
+    assert !blocked(200, [], "<p>Just a moment, here is our catalogue.</p>${std.text.repeat("t ", 1500)}")
+}
+
 test "a cloudflare code needs cloudflare" {
     assert why(403, [], "error code: 1006").reason == "access_denied"
 }

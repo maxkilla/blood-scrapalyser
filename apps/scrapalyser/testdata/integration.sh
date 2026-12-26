@@ -32,6 +32,24 @@ if "$bin" "$base/" >/dev/null; then fail "private address allowed without the fl
 n=$("$bin" "$base/slow1" "$base/blocked" "$base/slow2" --allow-private-network --json | python3 -c "import json,sys; d=json.load(sys.stdin); print(','.join(x['url'].rsplit('/',1)[1] for x in d))")
 [ "$n" = "slow1,blocked,slow2" ] || fail "multi-URL order: $n"
 
+out=$("$bin" "$base/" --allow-private-network --json)
+echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['status']==200 and d['technology']=='Next.js' and d['blocked'] is False and d['sitemap']['found']" || fail "plain page json"
+
+out=$("$bin" "$base/blocked" --allow-private-network --json)
+echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['blocked'] and d['technology'] is None and d['robots_txt'] is None and d['login_wall'] is None" || fail "blocked json nulls"
+
+dir=$(mktemp -d)
+"$bin" "$base/" "$base/blocked" --allow-private-network --save-dir "$dir/out" >/dev/null
+[ -s "$dir/out/001_127.0.0.1.txt" ] && [ -s "$dir/out/002_127.0.0.1.txt" ] || fail "save-dir files"
+grep -qx "URL: $base/blocked" "$dir/out/002_127.0.0.1.txt" || fail "save-dir content"
+rm -rf "$dir"
+
+set +e
+err=$("$bin" "$base/" "http://127.0.0.1:1/" --allow-private-network --json --timeout 5); code=$?
+set -e
+[ $code -eq 1 ] || fail "network failure exit code: $code"
+echo "$err" | python3 -c "import json,sys; d=json.load(sys.stdin); e=d[1]; assert set(e)=={'url','error'} and e['url']=='http://127.0.0.1:1/'" || fail "error object shape"
+
 out=$("$bin" http://127.0.0.1:8766/ --allow-private-network --json)
 echo "$out" | grep -q '"url": "http://127.0.0.1:8766/sitemap_index.xml"' || fail "raw gzip sitemap"
 
