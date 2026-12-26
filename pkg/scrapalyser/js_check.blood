@@ -6,7 +6,35 @@ priv const JS_ROOT_IDS: [str; 6] = ["root", "app", "__next", "__nuxt", "nuxt", "
 
 priv const MIN_CONTENT_LENGTH: u64 = 500
 
-/// No scripts: no. Little visible text with a SPA mount point or more than 3 scripts: yes.
+/// Inline script code past this size on a page with little text is the page itself, as data or a
+/// renderer, waiting to run.
+priv const MIN_SHELL_SCRIPT: u64 = 2000
+
+/// Calls that write a page's content from a script.
+priv const DOM_WRITES: [str; 4] = ["document.write(", ".innerhtml", "insertadjacenthtml(", ".outerhtml"]
+
+/// Inline scripts that run, as opposed to JSON data blocks or templates.
+priv fn is_inline_code(tree: dom.DomTree, s: dom.NodeId) -> bool {
+    if !attr_or_empty(tree, s, "src").is_empty() { return false }
+    let kind = std.text.ascii_lower_str(attr_or_empty(tree, s, "type").trim())
+    kind.is_empty() || kind == "text/javascript" || kind == "module" || kind == "application/javascript"
+}
+
+/// Whether the inline scripts look like they draw the page: large, or writing HTML into it.
+priv fn renders_with_script(tree: dom.DomTree) -> bool {
+    let size: u64 = 0
+    for s in elements(tree, "script") {
+        if !is_inline_code(tree, s) { continue }
+        let code = text_of(tree, s)
+        size += code.len()
+        let lower = std.text.ascii_lower_str(code)
+        if DOM_WRITES.any({ w => lower.contains(w) }) { return true }
+    }
+    size >= MIN_SHELL_SCRIPT
+}
+
+/// No scripts: no. Little visible text with a SPA mount point, more than 3 scripts, or inline
+/// scripts that draw the page: yes.
 pub fn detect_js_required(tree: dom.DomTree) -> bool {
     let script_count = elements(tree, "script").len()
     if script_count == 0 { return false }
@@ -17,6 +45,7 @@ pub fn detect_js_required(tree: dom.DomTree) -> bool {
             if tree.get_element_by_id(id).is_some() { return true }
         }
         if script_count > 3 { return true }
+        if renders_with_script(tree) { return true }
     }
     false
 }

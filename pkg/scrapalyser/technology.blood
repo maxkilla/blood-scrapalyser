@@ -12,6 +12,9 @@ priv struct TechSignature {
     own_assets: Vec<str>
     headers: Vec<HeaderCheck>
     html: Vec<str>
+    /// Attribute names on any element; a name ending in `-` matches as a prefix. Safer than an
+    /// HTML substring for short markers like Angular's, which page text and class names contain.
+    attrs: Vec<str> = []
 }
 
 priv fn hdr(name: str, value: str) -> HeaderCheck { HeaderCheck { name: name.clone(), value: value.clone() } }
@@ -28,7 +31,8 @@ priv fn tech_signatures() -> Vec<TechSignature> {
         tech("Nuxt", [], ["/_nuxt/"], [], [], ["__nuxt", "__NUXT__"]),
         tech("React", [], ["react.development.js", "react.production.min.js"], [], [], ["data-reactroot", "data-reactid"]),
         tech("Vue", [], ["vue.js", "vue.min.js", "vue.runtime"], [], [], ["data-v-", "__vue__"]),
-        tech("Angular", [], ["angular.js", "angular.min.js"], [], [], ["ng-version", "ng-app", "_nghost"]),
+        // Angular's markers are attributes, not page text: "ng-app" turns up inside MediaWiki pages.
+        TechSignature { attrs: ["ng-version", "ng-app", "data-ng-app", "_nghost-"], ..tech("Angular", [], ["angular.js", "angular.min.js"], [], [], []) },
         tech("Svelte", [], ["svelte/"], [], [], ["svelte-"]),
         tech("WordPress", [generator("wordpress")], [], ["/wp-content/", "/wp-includes/"], [hdr("x-pingback", "")], []),
         tech("Shopify", [], ["cdn.shopify.com"], [], [hdr("x-shopid", "")], ["Shopify.theme"]),
@@ -81,6 +85,25 @@ priv fn meta_content(tree: dom.DomTree, name: str) -> Option<str> {
     .None
 }
 
+/// Whether any element has an attribute named one of `names` (a trailing `-` matches a prefix).
+priv fn has_attribute(tree: dom.DomTree, names: Vec<str>) -> bool {
+    if names.is_empty() { return false }
+    let root = tree.document()
+    let cur: Option<dom.NodeId> = tree.next_in_subtree(root, root)
+    while cur is .Some(id) {
+        cur = tree.next_in_subtree(root, id)
+        let .Some(n) = tree.node(id) else { continue }
+        let .Some(attrs) = n.attrs() else { continue }
+        for i in 0..attrs.len() {
+            let name = std.text.ascii_lower_str(attrs[i].qualified_name())
+            for want in names {
+                if name == want || (want.ends_with("-") && name.starts_with(want)) { return true }
+            }
+        }
+    }
+    false
+}
+
 /// The framework or CMS name, or "Static HTML".
 pub fn detect_technology(final_url: str, headers: Vec<(str, str)>, tree: dom.DomTree, html: str) -> str {
     let lower_headers: Vec<(str, str)> = [(h.0.clone(), std.text.ascii_lower_str(h.1)) for h in headers]
@@ -108,6 +131,7 @@ pub fn detect_technology(final_url: str, headers: Vec<(str, str)>, tree: dom.Dom
         for p in sig.html {
             if html_lower.contains(std.text.ascii_lower_str(p)) { return sig.name.clone() }
         }
+        if has_attribute(tree, sig.attrs) { return sig.name.clone() }
     }
     STATIC_HTML
 }
