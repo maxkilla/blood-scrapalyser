@@ -115,3 +115,22 @@ test "cookie options" {
     assert refused(["https://a.test", "--cookie", "nope"])
     assert refused(["parse", "https://a.test", "--cookie", "a=1"])
 }
+
+test "--browser is a fetch option on Chrome's own network" {
+    let o = run_of(["fetch", "https://a.test", "--browser", "--markdown"])?
+    assert o.browser && !o.show_browser
+    let w = run_of(["fetch", "https://a.test", "--show-browser"])?
+    assert w.browser && w.show_browser
+    assert refused(["https://a.test", "--browser"])
+    assert refused(["parse", "https://a.test", "--browser"])
+    assert refused(["fetch", "https://a.test", "--browser", "--proxy", "proxy.test:3128"])
+    assert refused(["fetch", "https://a.test", "--browser", "--cookie", "a=1"])
+    assert refused(["fetch", "https://a.test", "--browser", "--allow-private-network"])
+}
+
+test "chrome takes public https links without credentials" {
+    assert browser_refusal("https://shop.test/") is .None
+    assert browser_refusal("http://shop.test/") is .Some(_)
+    assert browser_refusal("https://user:pw@shop.test/") is .Some(_)
+    assert browser_refusal("not a url") is .Some(_)
+}

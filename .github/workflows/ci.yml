@@ -30,9 +30,13 @@ jobs:
         run: sh apps/scrapalyser/testdata/integration.sh
         env:
           SCRAPALYSER_BIN: /tmp/scrapalyser
+      - name: Put the Chrome helper next to the binary
+        run: cp apps/scrapalyser/scrapalyser-browser.py /tmp/scrapalyser-browser.py
       - name: Save the Linux binary
         uses: actions/upload-artifact@v5
         with:
           name: scrapalyser-linux-x64
-          path: /tmp/scrapalyser
+          path: |
+            /tmp/scrapalyser
+            /tmp/scrapalyser-browser.py
           if-no-files-found: error

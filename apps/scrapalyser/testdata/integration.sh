@@ -155,6 +155,24 @@ out=$("$bin" "$base/members" --allow-private-network --cookies "$cdir/other.json
 echo "$out" | grep -qx "Login wall: detected: redirect (login available: true)" || fail "a cookie of another site was sent: $out"
 rm -rf "$cdir"
 
+# fetch --browser: the plumbing around Chrome's helper, with a stand-in helper (no Chrome here).
+bdir=$(mktemp -d)
+cat > "$bdir/helper.py" <<'PY'
+import sys
+assert sys.argv[1] == "https://shop.test/app" and sys.argv[2] == "7", sys.argv
+sys.stdout.write("https://shop.test/app/home\n<html><head><title>App</title></head><body><h1>Rendered by JS</h1><a href=next>Next page</a></body></html>")
+PY
+out=$(SCRAPALYSER_BROWSER_HELPER="$bdir/helper.py" "$bin" fetch https://shop.test/app --browser --timeout 7 --dump links)
+[ "$out" = "https://shop.test/app/next" ] || fail "--browser output resolved on the final URL: $out"
+printf 'import sys\nprint("scrapalyser: Install Playwright for Python.", file=sys.stderr); sys.exit(1)\n' > "$bdir/fails.py"
+set +e
+SCRAPALYSER_BROWSER_HELPER="$bdir/fails.py" "$bin" fetch https://shop.test/app --browser >/dev/null 2>&1; code=$?
+err=$(SCRAPALYSER_BROWSER_HELPER="$bdir/nowhere.py" "$bin" fetch http://shop.test/ --browser 2>&1); code2=$?
+set -e
+[ $code -eq 1 ] || fail "--browser helper failure exit code: $code"
+[ $code2 -eq 1 ] && echo "$err" | grep -q "public HTTPS" || fail "--browser on plain http: $err"
+rm -rf "$bdir"
+
 # The accessibility tree, through fetch and parse.
 out=$("$bin" fetch "$base/shop" --allow-private-network --accessibility)
 printf '%s\n' "$out" | grep -q '^  - banner$' || fail "accessibility banner: $out"

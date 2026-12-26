@@ -10,6 +10,8 @@ pub fn main() -> u8 {
             .Ok(.Version) => print("scrapalyser $VERSION\n")
             .Ok(.Run(asked)) => {
                 if asked.mode is .Parse { return parse_dump(asked) }
+                // Chrome has its own network: none of the native client's layers apply.
+                if asked.browser { return browser_dump(asked) }
                 let o = asked.clone()
                 if ssrf.env_allows_private_network() { o.allow_private = true }
                 if o.cookie_file is .Some(path) {

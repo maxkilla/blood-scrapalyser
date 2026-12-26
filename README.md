@@ -77,6 +77,20 @@ Markdown and accessibility treat an HTTP error or an antibot page as a failure (
 page and warn on standard error. The text, Markdown and JSON code in `pkg/dump` is Vein's, under its
 licence (see `LICENSE-vein` and `NOTICE-vein`).
 
+## Pages that need JavaScript: fetch --browser
+
+`fetch --browser` opens the page in Chrome without a window and prints the DOM it built, in any
+`--dump` format; `--show-browser` opens a window, to pass a verification by hand. It runs Vein's
+helper, `scrapalyser-browser.py`, which must sit next to the binary (the CI artifact has both) or
+be named by `$SCRAPALYSER_BROWSER_HELPER`. It needs Python 3.11+, Playwright for Python and
+Google Chrome. Chrome uses its own network, through the helper's guard that only lets public HTTPS
+addresses through, so `--browser` takes no `--proxy`, cookies, `--user-agent` or
+`--allow-private-network`.
+
+```bash
+/tmp/scrapalyser fetch https://app.example/catalogue --browser --markdown
+```
+
 ## MCP server (for agents)
 
 `scrapalyser mcp` serves the scanner to an agent over the Model Context Protocol, one JSON-RPC
