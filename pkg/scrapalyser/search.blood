@@ -390,13 +390,61 @@ priv fn in_navigation(tree: dom.DomTree, id: dom.NodeId, stop: dom.NodeId) -> bo
 
 priv fn collapse(text: str) -> str { std.text.join(std.text.split_whitespace(text), " ") }
 
-/// The result links on a search result page: links on the same site, outside navigation, with
-/// text, each once, at most [[MAX_HITS]]. A `<main>` element, when the page has one, holds them.
-pub fn search_results(tree: dom.DomTree, page_url: str) -> Vec<SearchHit> {
-    let hits: Vec<SearchHit> = []
-    let .Ok(base) = try std.url.parse(page_url) else { return hits }
+/// Class names and ids that mark a list of search results, such as MediaWiki's
+/// `mw-search-results`. Only plural forms: a single result's class would narrow to one result.
+priv const RESULT_LIST_MARKS: [str; 4] = ["search-results", "searchresults", "search_results", "results"]
+
+/// Class names that mark one result or listing.
+priv const ITEM_MARKS: [str; 6] = ["result", "item", "product", "card", "hit", "entry"]
+
+/// Elements that usually hold one result.
+priv const ITEM_TAGS: [str; 4] = ["li", "article", "tr", "dd"]
+
+priv fn class_tokens(tree: dom.DomTree, id: dom.NodeId) -> Vec<str> {
+    std.text.split_whitespace(std.text.ascii_lower_str(attr_or_empty(tree, id, "class")))
+}
+
+/// Whether an element's class or id names a list of results.
+priv fn is_result_list(tree: dom.DomTree, id: dom.NodeId) -> bool {
+    let element_id = std.text.ascii_lower_str(attr_or_empty(tree, id, "id"))
+    for mark in RESULT_LIST_MARKS {
+        if element_id == mark || (mark != "results" && element_id.contains(mark)) { return true }
+        for t in class_tokens(tree, id) {
+            if t == mark || (mark != "results" && t.contains(mark)) { return true }
+        }
+    }
+    false
+}
+
+/// The nearest ancestor of a link, below `stop`, that looks like one result.
+priv fn result_item(tree: dom.DomTree, id: dom.NodeId, stop: dom.NodeId) -> Option<dom.NodeId> {
+    let cur = parent_node(tree, id)
+    while cur is .Some(p) {
+        if p == stop { return .None }
+        if tree.node(p) is .Some(n) {
+            for tag in ITEM_TAGS { if n.is_html(tag) { return .Some(p) } }
+        }
+        for t in class_tokens(tree, p) {
+            for mark in ITEM_MARKS { if t.contains(mark) { return .Some(p) } }
+        }
+        cur = parent_node(tree, p)
+    }
+    .None
+}
+
+priv fn is_below(tree: dom.DomTree, id: dom.NodeId, ancestor: dom.NodeId) -> bool {
+    let cur = parent_node(tree, id)
+    while cur is .Some(p) {
+        if p == ancestor { return true }
+        cur = parent_node(tree, p)
+    }
+    false
+}
+
+/// Candidate links that pass the site, navigation and text checks, with their nodes.
+priv fn candidate_links(tree: dom.DomTree, root: dom.NodeId, base: std.url.Url) -> Vec<(dom.NodeId, SearchHit)> {
+    let out: Vec<(dom.NodeId, SearchHit)> = []
     let site = site_of(base.host)
-    let root = first_element(tree, "main") ?? (first_element(tree, "body") ?? tree.document())
     let cur: Option<dom.NodeId> = tree.next_in_subtree(root, root)
     while cur is .Some(id) {
         cur = tree.next_in_subtree(root, id)
@@ -414,8 +462,67 @@ pub fn search_results(tree: dom.DomTree, page_url: str) -> Vec<SearchHit> {
         if NAV_WORDS.any({ w => w == std.text.ascii_lower_str(title) }) { continue }
         let address = u.href()
         let clean = match try address.find("#") { .Ok(at) => address[..at].clone(), .Err(_) => address.clone() }
-        if hits.any({ h => h.url == clean }) { continue }
-        hits.push(SearchHit { title, url: clean })
+        out.push((id, SearchHit { title, url: clean }))
+    }
+    out
+}
+
+/// The links that belong to the results: those in a marked result list when the page has one
+/// holding links, otherwise those in the largest run of sibling result items (list entries,
+/// articles, `.result` blocks) when there are at least two. Prose links, page notices and
+/// toolbars around the results fall away.
+priv fn keep_result_region(tree: dom.DomTree, root: dom.NodeId, links: Vec<(dom.NodeId, SearchHit)>) -> Vec<(dom.NodeId, SearchHit)> {
+    if links.is_empty() { return links.clone() }
+    let cur: Option<dom.NodeId> = .Some(root)
+    while cur is .Some(id) {
+        if id != root && is_result_list(tree, id) {
+            let inside = links.filter { l => is_below(tree, l.0, id) }
+            if !inside.is_empty() { return inside }
+        }
+        cur = tree.next_in_subtree(root, id)
+    }
+    // Group the links' result items by the element holding them.
+    let keys: Vec<Option<dom.NodeId>> = []
+    let holders: Vec<dom.NodeId> = []
+    let counts: Vec<u64> = []
+    let seen_items: Vec<dom.NodeId> = []
+    for l in links {
+        let item = result_item(tree, l.0, root)
+        let holder: Option<dom.NodeId> = match item { .Some(i) => parent_node(tree, i), .None => .None }
+        keys.push(holder)
+        let .Some(i) = item else { continue }
+        let .Some(h) = holder else { continue }
+        if seen_items.contains(i) { continue }
+        seen_items.push(i)
+        let found = false
+        for k in 0..holders.len() {
+            if holders[k] == h { counts[k] += 1; found = true }
+        }
+        if !found { holders.push(h); counts.push(1) }
+    }
+    let best: Option<dom.NodeId> = .None
+    let best_count: u64 = 1
+    for k in 0..holders.len() {
+        if counts[k] > best_count { best = .Some(holders[k]); best_count = counts[k] }
+    }
+    let .Some(b) = best else { return links.clone() }
+    let kept: Vec<(dom.NodeId, SearchHit)> = []
+    for i in 0..links.len() {
+        if keys[i] is .Some(h) && h == b { kept.push(links[i].clone()) }
+    }
+    kept
+}
+
+/// The result links on a search result page: links on the same site, outside navigation, with
+/// text, in the results region (see [[keep_result_region]]), each once, at most [[MAX_HITS]]. A
+/// `<main>` element, when the page has one, holds them.
+pub fn search_results(tree: dom.DomTree, page_url: str) -> Vec<SearchHit> {
+    let hits: Vec<SearchHit> = []
+    let .Ok(base) = try std.url.parse(page_url) else { return hits }
+    let root = first_element(tree, "main") ?? (first_element(tree, "body") ?? tree.document())
+    for l in keep_result_region(tree, root, candidate_links(tree, root, base)) {
+        if hits.any({ h => h.url == l.1.url }) { continue }
+        hits.push(l.1.clone())
         if hits.len() == MAX_HITS { break }
     }
     hits
