@@ -43,9 +43,11 @@ pub const STATIC_HTML: str = "Static HTML"
 
 /// "www.example.co" and "cdn.example.co" are both "example.co".
 priv fn site_of(host: str) -> str {
-    let labels = std.text.ascii_lower_str(host).split(".")
-    if labels.len() <= 2 { return std.text.join(labels, ".") }
-    "${labels[labels.len() - 2]}.${labels[labels.len() - 1]}"
+    let lower = std.text.ascii_lower_str(host)
+    match suffix.registrable_domain(lower) {
+        .Some(domain) => domain.to_owned()
+        .None => lower
+    }
 }
 
 priv fn host_of(url: str) -> str {

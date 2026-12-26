@@ -33,3 +33,15 @@ test "the first signature in order wins" {
 test "plain pages are static html" {
     assert tech_of("<p>hello</p>", "https://a.fr/", [("server", "nginx")]) == STATIC_HTML
 }
+
+test "shop.example.co.uk with other.co.uk assets is not wordpress" {
+    // Assets from a different origin (other.co.uk) should not trigger WordPress detection
+    let page = "<link rel=\"stylesheet\" href=\"https://other.co.uk/wp-content/themes/t/style.css\"></link>"
+    assert tech_of(page, "https://shop.example.co.uk/", []) == STATIC_HTML
+}
+
+test "shop.example.co.uk with cdn.example.co.uk assets is wordpress" {
+    // Assets from cdn.example.co.uk should trigger WordPress detection
+    let page = "<script src=\"https://cdn.example.co.uk/wp-includes/js/jquery.js\"></script>"
+    assert tech_of(page, "https://shop.example.co.uk/", []) == "WordPress"
+}
