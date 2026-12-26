@@ -1,0 +1,39 @@
+namespace scrapalyser
+
+priv fn apis(headers: Vec<(str, str)>, page: str) -> Vec<str> { detect_api(headers, html.parse_html(page)).endpoints }
+
+test "netloc is what follows the slashes" {
+    assert netloc_of("https://api.shop.test:8443/v1?x=1") == "api.shop.test:8443"
+    assert netloc_of("http://data.x.io") == "data.x.io"
+    assert netloc_of("nothing") == ""
+}
+
+test "csp hosts that look like apis" {
+    let csp = "default-src 'self'; connect-src https://api.shop.test/ https://cdn.shop.test https://www.google-analytics.com https://graphql.shop.test;"
+    assert apis([("content-security-policy", csp)], "") == ["https://api.shop.test", "https://graphql.shop.test"]
+}
+
+test "next data urls" {
+    let page = "<script id=\"__NEXT_DATA__\" type=\"application/json\">{\"props\":{\"apiBase\":\"https://api.shop.test/v2/items\",\"img\":\"https://img.shop.test/a.png\",\"track\":\"https://api.sentry.io/123456789\"}}</script>"
+    assert apis([], page) == ["https://api.shop.test/v2/items"]
+}
+
+test "broken next data is skipped" {
+    assert apis([], "<script id=\"__NEXT_DATA__\">{oops</script>").is_empty()
+}
+
+test "inline fetch, axios and url assignments" {
+    let page = "<script>fetch('https://shop.test/api/cart'); axios.get(\"https://orders.shop.test/list\"); const cfg = {endpoint: 'https://backend.shop.test/v1'}; fetch('/relative/path/x'); fetch('https://www.googletagmanager.com/gtm.js')</script>"
+    assert apis([], page) == ["https://shop.test/api/cart", "https://orders.shop.test/list", "https://backend.shop.test/v1"]
+}
+
+test "scripts with a source are not read" {
+    assert apis([], "<script src=\"x.js\">fetch('https://shop.test/api/cart')</script>").is_empty()
+}
+
+test "endpoints are deduplicated across sources in order" {
+    let page = "<script>fetch('https://api.shop.test/v1/x')</script>"
+    let csp = "connect-src https://api.shop.test/v1/x"
+    let r = detect_api([("content-security-policy", csp)], html.parse_html(page))
+    assert r.detected && r.endpoints == ["https://api.shop.test/v1/x"]
+}

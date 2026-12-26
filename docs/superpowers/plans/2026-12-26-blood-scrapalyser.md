@@ -169,10 +169,10 @@ Tasks 4-9 follow TDD: write fixture tests, run `blood test pkg/scrapalyser`, imp
 
 - [x] Task 4: Technology (`technology.blood`) — port 12 signatures.
 - [x] Task 5: JS required (`js_check.blood`) — count scripts, visible text < 500, SPA mount IDs.
-Task 6: Embedded data (`embedded_data.blood`) — JSON-LD, script IDs, window vars, Next Flight.
-Task 7: API endpoints (`api.blood`) — CSP, `__NEXT_DATA__`, inline patterns, domain exclusion.
-Task 8: Rate limit (`rate_limit.blood`) — 12-entry HEADERS map.
-Task 9: Login wall (`login_wall.blood`) — 401, redirect, form, login available.
+- [x] Task 6: Embedded data (`embedded_data.blood`) — JSON-LD, script IDs, window vars, Next Flight.
+- [x] Task 7: API endpoints (`api.blood`) — CSP, `__NEXT_DATA__`, inline patterns, domain exclusion.
+- [x] Task 8: Rate limit (`rate_limit.blood`) — 12-entry HEADERS map.
+- [x] Task 9: Login wall (`login_wall.blood`) — 401, redirect, form, login available.
 
 ---
 

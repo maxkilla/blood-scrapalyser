@@ -1,0 +1,24 @@
+/// Ported from upstream `tests/test_detectors.py`.
+namespace scrapalyser
+
+test "rate limit headers" {
+    let r = detect_rate_limit([("x-ratelimit-limit", "60"), ("x-ratelimit-remaining", "59"), ("x-ratelimit-reset", "1795516826"), ("retry-after", "30")])
+    assert r.detected
+    assert r.limit is .Some("60") && r.remaining is .Some("59") && r.reset is .Some("1795516826") && r.retry_after is .Some("30")
+    assert r.headers.len() == 4 && r.headers[0].name == "retry-after"
+}
+
+test "ietf ratelimit headers" {
+    let r = detect_rate_limit([("ratelimit-limit", "100"), ("ratelimit-policy", "100;w=60")])
+    assert r.limit is .Some("100") && r.policy is .Some("100;w=60")
+}
+
+test "the first alias in upstream order fills a field" {
+    let r = detect_rate_limit([("ratelimit-limit", "5"), ("x-ratelimit-limit", "7")])
+    assert r.limit is .Some("7") && r.headers.len() == 2
+}
+
+test "no rate limit" {
+    let r = detect_rate_limit([("content-type", "text/html")])
+    assert !r.detected && r.headers.is_empty() && r.limit is .None
+}

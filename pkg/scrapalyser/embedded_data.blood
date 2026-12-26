@@ -1,0 +1,135 @@
+/// Page data already present in the HTML as JSON. Ported from upstream `modules/embedded_data.py`.
+namespace scrapalyser
+
+/// `<script id="...">` holding the page data, by framework: (id, source type).
+priv fn script_ids() -> Vec<(str, str)> {
+    [
+        ("__NEXT_DATA__", "Next.js (__NEXT_DATA__)"),
+        ("__NUXT_DATA__", "Nuxt (__NUXT_DATA__)"),
+        ("__APOLLO_STATE__", "Apollo GraphQL cache"),
+        ("__REMIX_CONTEXT__", "Remix context"),
+        ("ng-state", "Angular transfer state"),
+        ("serverApp-state", "Angular transfer state"),
+    ]
+}
+
+/// `window.X = {...}` assignments in inline scripts: (variable, source type).
+priv fn window_vars() -> Vec<(str, str)> {
+    [
+        ("__NUXT__", "Nuxt (window.__NUXT__)"),
+        ("__INITIAL_STATE__", "window.__INITIAL_STATE__"),
+        ("__PRELOADED_STATE__", "Redux (window.__PRELOADED_STATE__)"),
+        ("__APOLLO_STATE__", "Apollo GraphQL cache (window.__APOLLO_STATE__)"),
+        ("__remixContext", "Remix (window.__remixContext)"),
+        ("__INITIAL_DATA__", "window.__INITIAL_DATA__"),
+        ("__DATA__", "window.__DATA__"),
+    ]
+}
+
+priv const WINDOW_VAR: str = r"(?:window\.|self\.)?(__NUXT__|__INITIAL_STATE__|__PRELOADED_STATE__|__APOLLO_STATE__|__remixContext|__INITIAL_DATA__|__DATA__)\s*="
+
+pub const NEXT_FLIGHT_TYPE: str = "Next.js App Router (self.__next_f)"
+pub const JSON_LD_TYPE: str = "JSON-LD (schema.org)"
+
+/// Other JSON blobs below this size are usually config, not page data.
+priv const MIN_JSON_SIZE: u64 = 1000
+
+priv fn push_types_of(item: std.json.Value, mut types: Vec<str>) {
+    let .Object { keys, values } = item else { return }
+    for i in 0..keys.len() {
+        if keys[i] != "@type" { continue }
+        match values[i] {
+            .Str { value } => { if !types.contains(value) { types.push(value.clone()) } }
+            .List { items } => {
+                for j in 0..items.len() {
+                    if items[j] is .Str { value } && !types.contains(value) { types.push(value.clone()) }
+                }
+            }
+            _ => {}
+        }
+        return
+    }
+}
+
+/// The schema.org `@type`s of one JSON-LD block, in order, each once. Broken JSON has none.
+pub fn json_ld_types(text: str) -> Vec<str> {
+    let types: Vec<str> = []
+    let data = std.json.decode_value_bytes(std.bytes.of_str(text).view_of(), 128) catch { _ => return types }
+    match data {
+        .List { items } => { for j in 0..items.len() { push_types_of(items[j], mut types) } }
+        .Object { keys, values } => {
+            let graph: Option<u64> = .None
+            for i in 0..keys.len() {
+                if keys[i] == "@graph" && graph.is_none() { graph = .Some(i) }
+            }
+            match graph {
+                .Some(g) => {
+                    if values[g] is .List { items } { for j in 0..items.len() { push_types_of(items[j], mut types) } }
+                }
+                .None => push_types_of(data.clone(), mut types)
+            }
+        }
+        _ => {}
+    }
+    types
+}
+
+priv fn add_source(mut sources: Vec<Source>, kind: str, selector: str, size: u64, move schema_types: Option<Vec<str>>) {
+    for s in sources {
+        if s.kind == kind { return }
+    }
+    sources.push(Source { kind: kind.clone(), selector: selector.clone(), size, schema_types })
+}
+
+priv fn lookup(pairs: Vec<(str, str)>, key: str) -> Option<str> { first_value(pairs, key) }
+
+/// The JSON data sources in the page: JSON-LD first, then scripts in document order.
+pub fn detect_embedded_data(tree: dom.DomTree) -> EmbeddedDataInfo {
+    let sources: Vec<Source> = []
+    let scripts = elements(tree, "script")
+    let ld_types: Vec<str> = []
+    let ld_size: u64 = 0
+    for s in scripts {
+        if attr_or_empty(tree, s, "type") != "application/ld+json" { continue }
+        let text = text_of(tree, s)
+        ld_size += char_len(text)
+        for t in json_ld_types(text) {
+            if !ld_types.contains(t) { ld_types.push(t.clone()) }
+        }
+    }
+    if ld_size > 0 {
+        add_source(mut sources, JSON_LD_TYPE, "script[type=\"application/ld+json\"]", ld_size, .Some(ld_types))
+    }
+    let window_var = regex.Matcher.compile(WINDOW_VAR, regex.CompileOptions {}) catch { _ => return EmbeddedDataInfo { detected: !sources.is_empty(), sources } }
+    let ids = script_ids()
+    let vars = window_vars()
+    for s in scripts {
+        let text = text_of(tree, s)
+        let size = char_len(text)
+        let id = attr_or_empty(tree, s, "id")
+        if lookup(ids, id) is .Some(kind) {
+            add_source(mut sources, kind, "script#$id", size, .None)
+            continue
+        }
+        if attr_or_empty(tree, s, "type") == "application/json" && size >= MIN_JSON_SIZE {
+            let selector = if id.is_empty() { "script[type=\"application/json\"]" } else { "script#$id" }
+            add_source(mut sources, "JSON in $selector", selector, size, .None)
+            continue
+        }
+        if window_var.captures(text) is .Some(caps) {
+            let name = caps.text(text, 1) ?? ""
+            if lookup(vars, name) is .Some(kind) { add_source(mut sources, kind, "window.$name", size, .None) }
+        } else if text.contains("self.__next_f.push(") {
+            // One push per chunk: count the total size.
+            let added = false
+            for src in mut sources {
+                if src.selector == "self.__next_f" {
+                    src.size += size
+                    added = true
+                }
+            }
+            if !added { add_source(mut sources, NEXT_FLIGHT_TYPE, "self.__next_f", size, .None) }
+        }
+    }
+    EmbeddedDataInfo { detected: !sources.is_empty(), sources }
+}
