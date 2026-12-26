@@ -45,7 +45,7 @@ git commit -m "chore: port vein workspace to Blood 0.0.23 on macOS and add scrap
 - Create: `pkg/scrapalyser/dom_util.blood`
 - Test: `pkg/scrapalyser/model_tests.blood`
 
-- [ ] **Step 1: Create `pkg/scrapalyser/package.blood`**
+- [x] **Step 1: Create `pkg/scrapalyser/package.blood`**
 
 ```blood
 Package {
@@ -60,7 +60,7 @@ Package {
 }
 ```
 
-- [ ] **Step 2: Create `pkg/scrapalyser/model.blood`**
+- [x] **Step 2: Create `pkg/scrapalyser/model.blood`**
 
 ```blood
 namespace scrapalyser
@@ -121,20 +121,20 @@ pub fn first_value(pairs: Vec<(str, str)>, name: str) -> Option<str> { ... }
 pub fn has_name(pairs: Vec<(str, str)>, name: str) -> bool { ... }
 ```
 
-- [ ] **Step 3: Create `pkg/scrapalyser/dom_util.blood`**
+- [x] **Step 3: Create `pkg/scrapalyser/dom_util.blood`**
 
 Helper functions: `elements`, `element_attr`, `is_hidden_tag`, `visible_text`, `text_of`, `contains_ci`.
 
-- [ ] **Step 4: Write failing tests `pkg/scrapalyser/model_tests.blood`**
+- [x] **Step 4: Write failing tests `pkg/scrapalyser/model_tests.blood`**
 
 Tests for JSON contract, visible text skipping, element helpers, header helpers.
 
-- [ ] **Step 5: Run tests, expect compile failure for missing modules**
+- [x] **Step 5: Run tests, expect compile failure for missing modules**
 
 Run: `blood check pkg/scrapalyser` then `blood test pkg/scrapalyser`.
 Expected: `passed=2 failed=0 refused=0`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add pkg/scrapalyser
@@ -145,11 +145,11 @@ git commit -m "feat(scrapalyser): add pure model and DOM helpers"
 
 **Files:** Create `pkg/scrapalyser/blocking.blood`, `pkg/scrapalyser/blocking_tests.blood`. Port from `/tmp/scrapalyser/scrapalyser/blocking.py`.
 
-- [ ] **Step 1: Write failing tests** covering 403/429 blocks, CF `cf-mitigated: challenge`, strong markers, Akamai reference, weak markers, `diagnose` mapping.
+- [x] **Step 1: Write failing tests** covering 403/429 blocks, CF `cf-mitigated: challenge`, strong markers, Akamai reference, weak markers, `diagnose` mapping.
 
-- [ ] **Step 2: Implement `blocking.blood`** — port constants and logic from upstream `scrapalyser/blocking.py`.
+- [x] **Step 2: Implement `blocking.blood`** — port constants and logic from upstream `scrapalyser/blocking.py`.
 
-- [ ] **Step 3: Run** `blood test pkg/scrapalyser`, commit `feat(scrapalyser): port blocking detection and diagnosis`.
+- [x] **Step 3: Run** `blood test pkg/scrapalyser`, commit `feat(scrapalyser): port blocking detection and diagnosis`.
 
 ### Task 3: Antibot detector
 

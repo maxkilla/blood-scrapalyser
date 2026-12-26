@@ -1,35 +1,90 @@
+/// Reading a parsed page the way the detectors need it.
 namespace scrapalyser
 
-/// Extract all element src attributes from HTML string.
-pub fn extract_script_sources(html: str) -> Vec<str> {
-    let sources = []
-    sources
-}
-
-/// Get visible text from HTML (simplified, skips <script> and <style>).
-pub fn visible_text_simple(html: str) -> str {
-    let result = html
-        .replace("<script>", "")
-        .replace("</script>", "")
-        .replace("<style>", "")
-        .replace("</style>", "")
-        .replace("<!--", "")
-        .replace("-->", "")
-    result
-}
-
-/// Check if a marker string appears in HTML (case-insensitive).
-pub fn contains_ci(html: str, marker: str) -> bool {
-    let l = html.lower()
-    let m = marker.lower()
-    l.contains(m)
-}
-
-/// Check if weak marker is in HTML.
-fn weak_marker_in_html(html: str) -> bool {
-    let l = html.lower()
-    for m in ["just a moment", "checking your browser", "attention required", "access denied", "bot verification", "security check"] {
-        if l.contains(m) { return true }
+/// The HTML elements named `local`, in document order.
+pub fn elements(t: dom.DomTree, local: str) -> Vec<dom.NodeId> {
+    let out: Vec<dom.NodeId> = []
+    if !t.may_contain_element_named(local) { return out }
+    let root = t.document()
+    let cur: Option<dom.NodeId> = t.next_in_subtree(root, root)
+    while cur is .Some(id) {
+        if t.node(id) is .Some(n) && n.is_html(local) { out.push(id) }
+        cur = t.next_in_subtree(root, id)
     }
-    return false
+    out
+}
+
+/// The first HTML element named `local`.
+pub fn first_element(t: dom.DomTree, local: str) -> Option<dom.NodeId> {
+    let root = t.document()
+    let cur: Option<dom.NodeId> = t.next_in_subtree(root, root)
+    while cur is .Some(id) {
+        if t.node(id) is .Some(n) && n.is_html(local) { return .Some(id) }
+        cur = t.next_in_subtree(root, id)
+    }
+    .None
+}
+
+/// An attribute's value, or `.None` when the element does not have it.
+pub fn element_attr(t: dom.DomTree, id: dom.NodeId, name: str) -> Option<str> {
+    let .Some(n) = t.node(id) else { return .None }
+    match n.get_attribute(name) {
+        .Some(v) => .Some(v.to_owned())
+        .None => .None
+    }
+}
+
+/// An attribute's value, or "" when the element does not have it.
+pub fn attr_or_empty(t: dom.DomTree, id: dom.NodeId, name: str) -> str {
+    element_attr(t, id, name) ?? ""
+}
+
+/// Elements whose text nobody sees.
+pub fn is_hidden_tag(local: str) -> bool {
+    local == "script" || local == "style" || local == "noscript" || local == "template"
+}
+
+/// All the text below `id`, unchanged: a script's source, a title.
+pub fn text_of(t: dom.DomTree, id: dom.NodeId) -> str {
+    t.text_content(id)
+}
+
+/// The visible text of the whole page: every text node trimmed and joined by one space, without
+/// the text of scripts, styles, noscript and template elements.
+pub fn visible_text(t: dom.DomTree) -> str {
+    visible_text_below(t, t.document())
+}
+
+/// Like [[visible_text]], below one node.
+pub fn visible_text_below(t: dom.DomTree, root: dom.NodeId) -> str {
+    let out = ""
+    let cur: Option<dom.NodeId> = t.next_in_subtree(root, root)
+    while cur is .Some(id) {
+        let .Some(n) = t.node(id) else { break }
+        if n.data is .Text(s) {
+            let piece = s.trim()
+            if !piece.is_empty() {
+                if !out.is_empty() { out.push(" ") }
+                out.push(piece)
+            }
+            cur = t.next_in_subtree(root, id)
+            continue
+        }
+        let hidden = match n.as_element() {
+            .Some(q) => is_hidden_tag(q.local)
+            .None => false
+        }
+        cur = if hidden { t.next_after_subtree(root, id) } else { t.next_in_subtree(root, id) }
+    }
+    out
+}
+
+/// Whether `text` contains `needle`, ignoring ASCII case.
+pub fn contains_ci(text: str, needle: str) -> bool {
+    std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(needle))
+}
+
+/// How many characters `s` holds, as Python counts them.
+pub fn char_len(s: str) -> u64 {
+    std.text.char_count(s)
 }

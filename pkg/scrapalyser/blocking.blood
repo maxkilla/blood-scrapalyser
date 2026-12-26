@@ -1,26 +1,121 @@
+/// Whether a page is a block or challenge page, and why. Ported from upstream `blocking.py`.
 namespace scrapalyser
 
-priv const STRONG_MARKERS: [str] = [
-    "window._cf_chl_opt", "cf-browser-verification", "_pxcaptcha", "px-captcha",
+/// Markers that only appear on challenge or block pages.
+priv const STRONG_MARKERS: [str; 9] = [
+    "window._cf_chl_opt", "cf-browser-verification",
+    "_pxcaptcha", "px-captcha",
     "datadome.co/captcha", "geo.captcha-delivery.com",
-    "please enable js and disable any ad blocker", "var dd={'rt'", "errors.edgesuite.net",
+    "please enable js and disable any ad blocker", "var dd={'rt'",
+    "errors.edgesuite.net",
 ]
 
-pub fn is_blocked(status: u16, html: str) -> bool {
+/// Akamai block pages show a reference ID such as "Reference #18.5f3c3e17.1700000000.1a2b3c".
+priv const AKAMAI_REFERENCE: str = r"(?i)reference\s*(?:error|#)?\s*:?\s*#?\s*\d{1,3}\.[0-9a-f]{6,8}\.\d{10}\.[0-9a-f]{4,8}"
+
+/// Phrases that may also appear on normal pages: trusted only in the title or on a page with
+/// almost no visible text.
+priv const WEAK_MARKERS: [str; 6] = [
+    "just a moment", "checking your browser", "attention required",
+    "access denied", "bot verification", "security check",
+]
+
+priv const WEAK_MARKER_MAX_TEXT: u64 = 1500
+
+priv const CLOUDFLARE_ERROR_PATTERN: str = r"(?i)error(?:\s+code)?\s*:?\s*(10\d\d)\b"
+
+priv const CHALLENGE_MARKERS: [str; 5] = [
+    "window._cf_chl_opt", "cf-browser-verification", "x-kpsdk-im", "just a moment", "checking your browser",
+]
+
+priv const CAPTCHA_MARKERS: [str; 7] = [
+    "challenges.cloudflare.com/turnstile", "_pxcaptcha", "px-captcha",
+    "datadome.co/captcha", "geo.captcha-delivery.com", "google.com/recaptcha", "hcaptcha.com",
+]
+
+priv fn any_in(text: str, markers: [str]) -> bool {
+    for m in markers {
+        if text.contains(m) { return true }
+    }
+    false
+}
+
+priv fn akamai_reference_in(text: str) -> bool {
+    let m = regex.Matcher.compile(AKAMAI_REFERENCE, regex.CompileOptions {}) catch { _ => return false }
+    regex.is_match(m, text)
+}
+
+/// Whether the HTML is a captcha, challenge or block page.
+pub fn is_captcha_page(tree: dom.DomTree, html: str) -> bool {
+    let lower = std.text.ascii_lower_str(html)
+    if any_in(lower, STRONG_MARKERS) { return true }
+    let text = visible_text(tree)
+    if akamai_reference_in(text) { return true }
+    if !any_in(lower, WEAK_MARKERS) { return false }
+    if first_element(tree, "title") is .Some(title) {
+        if any_in(std.text.ascii_lower_str(text_of(tree, title)), WEAK_MARKERS) { return true }
+    }
+    char_len(text) < WEAK_MARKER_MAX_TEXT
+}
+
+/// Whether the response is a block. 401 and 503 alone are not.
+pub fn is_blocked(status: u16, headers: Vec<(str, str)>, tree: dom.DomTree, html: str) -> bool {
     if status == 403 || status == 429 { return true }
-    // Challenge markers (case-insensitive)
-    for m in ["window._cf_chl_opt", "cf-browser-verification", "x-kpsdk-im", "just a moment", "checking your browser"] {
-        if html.lower().contains(m) { return true }
+    if first_value(headers, "cf-mitigated") is .Some(v) && std.text.ascii_lower_str(v) == "challenge" { return true }
+    is_captcha_page(tree, html)
+}
+
+priv fn cloudflare_reason(code: str) -> Option<str> {
+    match code {
+        "1005" | "1006" | "1007" | "1008" => .Some("ip_banned")
+        "1009" => .Some("country_blocked")
+        "1010" => .Some("browser_signature")
+        "1012" | "1020" => .Some("firewall_rule")
+        "1015" => .Some("rate_limited")
+        _ => .None
     }
-    // Captcha markers
-    for m in ["challenges.cloudflare.com/turnstile", "_pxcaptcha", "px-captcha", "datadome.co/captcha", "geo.captcha-delivery.com", "google.com/recaptcha", "hcaptcha.com"] {
-        if html.lower().contains(m) { return true }
+}
+
+priv fn cloudflare_code(text: str) -> Option<str> {
+    let m = regex.Matcher.compile(CLOUDFLARE_ERROR_PATTERN, regex.CompileOptions {}) catch { _ => return .None }
+    let .Some(caps) = m.captures(text) else { return .None }
+    caps.text(text, 1)
+}
+
+/// Why a blocked response was blocked. Call it only when [[is_blocked]] is true.
+pub fn diagnose(status: u16, headers: Vec<(str, str)>, tree: dom.DomTree, html: str) -> BlockingInfo {
+    let lower = std.text.ascii_lower_str(html)
+    let ray_id = first_value(headers, "cf-ray")
+    let code: Option<str> = .None
+    let reason: Option<str> = .None
+    if ray_id.is_some() {
+        // The HTML error page splits "Error" and "1006" across tags.
+        if cloudflare_code(visible_text(tree)) is .Some(c) {
+            if cloudflare_reason(c) is .Some(r) {
+                reason = .Some(r)
+                code = .Some(c)
+            }
+        }
     }
-    if status == 429 { return true }
-    // Weak markers
-    let lh = html.lower()
-    for m in ["just a moment", "checking your browser", "attention required", "access denied", "bot verification", "security check"] {
-        if lh.contains(m) { return true }
+    if reason.is_none() && lower.contains("generated by cloudfront") && lower.contains("request blocked") {
+        reason = .Some("firewall_rule")
     }
-    return false
+    if reason.is_none() && has_name(headers, "x-kpsdk-ct") {
+        // Kasada answers 429 with its JS challenge: not a rate limit.
+        reason = .Some("js_challenge")
+    }
+    if reason.is_none() {
+        let mitigated = std.text.ascii_lower_str(first_value(headers, "cf-mitigated") ?? "")
+        reason = if status == 429 {
+            .Some("rate_limited")
+        } else if mitigated == "challenge" || any_in(lower, CHALLENGE_MARKERS) {
+            // Before captchas: a Cloudflare challenge page may embed Turnstile.
+            .Some("js_challenge")
+        } else if any_in(lower, CAPTCHA_MARKERS) {
+            .Some("captcha")
+        } else {
+            .Some("access_denied")
+        }
+    }
+    BlockingInfo { reason: reason ?? "access_denied", code, ray_id }
 }
