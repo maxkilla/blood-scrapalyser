@@ -23,6 +23,8 @@ PAGES = {
         b'<?xml version="1.0"?><OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/"><ShortName>Parts</ShortName>'
         b'<Url type="text/html" template="http://127.0.0.1:8765/find?q={searchTerms}&amp;lang=en&amp;from=os"/></OpenSearchDescription>'),
   "/blockedsearch": (200, {"Content-Type": "text/html"}, b'<form action="/blocked"><input type="search" name="q"></form>'),
+  "/cdn": (200, {"Content-Type": "text/html", "cf-ray": "8f1e-SJC", "Server": "cloudflare", "cf-cache-status": "HIT"},
+        b"<html><head><title>Example Domain</title></head><body><h1>Example Domain</h1><p>For use in examples.</p></body></html>"),
   "/blocked": (403, {"Content-Type": "text/html", "cf-ray": "8abc-SJC", "Server": "cloudflare"}, b"<title>Attention Required!</title>error code: 1020"),
 }
 class H(http.server.BaseHTTPRequestHandler):
@@ -48,6 +50,20 @@ class H(http.server.BaseHTTPRequestHandler):
         for k, v in hdrs.items(): self.send_header(k, v)
         self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *a): pass
+# "wiki": robots.txt declares one sitemap at a REST path, like Wikipedia's. Port 8767 serves it
+# as an index whose first child is raw gzip; port 8768 ("wiki403") refuses it with 403.
+WIKI_INDEX = (b'<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+              b'<sitemap><loc>/w/rest.php/site/v1/sitemap/0/page/0</loc></sitemap></sitemapindex>')
+if len(sys.argv) > 1 and sys.argv[1] in ("wiki", "wiki403"):
+    robots = b"User-agent: *\nAllow: /w/rest.php/site/v1/sitemap\nDisallow: /w/\nSitemap: /w/rest.php/site/v1/sitemap/0\n"
+    PAGES = {"/": (200, {"Content-Type": "text/html"}, b'<html><body class="mediawiki"><p>Main page</p></body></html>'),
+             "/robots.txt": (200, {"Content-Type": "text/plain"}, robots)}
+    if sys.argv[1] == "wiki":
+        PAGES["/w/rest.php/site/v1/sitemap/0"] = (200, {"Content-Type": "application/xml; charset=utf-8"}, WIKI_INDEX)
+        PAGES["/w/rest.php/site/v1/sitemap/0/page/0"] = (200, {"Content-Type": "application/octet-stream"}, gzip.compress(SITEMAP))
+        http.server.ThreadingHTTPServer(("127.0.0.1", 8767), H).serve_forever()
+    PAGES["/w/rest.php/site/v1/sitemap/0"] = (403, {"Content-Type": "text/html"}, b"<p>Please set a user-agent</p>")
+    http.server.ThreadingHTTPServer(("127.0.0.1", 8768), H).serve_forever()
 if len(sys.argv) > 1 and sys.argv[1] == "gz":
     PAGES = {"/": (200, {"Content-Type": "text/html"}, b"<p>static page</p>"),
              "/sitemap_index.xml": (200, {"Content-Type": "text/plain"}, gzip.compress(SITEMAP))}

@@ -16,6 +16,8 @@ pub struct SideResults {
     pub candidates: Vec<str>
     pub pages: Vec<scrapalyser.SidePage>
     pub declared_count: u64
+    pub children: Vec<scrapalyser.SidePage> = []
+    pub child_parents: Vec<str> = []
 }
 
 /// No side requests: what a blocked page gets.
@@ -120,7 +122,11 @@ priv fn resolve_on(origin: std.url.Url, reference: str) -> Option<str> {
     match r { .Ok(u) => .Some(u.href()), .Err(_) => .None }
 }
 
-/// robots.txt (at most 2 requests) then the sitemap candidates (at most 15).
+/// Most sitemap indexes whose first child is fetched.
+priv const MAX_INDEX_CHILDREN: u64 = 3
+
+/// robots.txt (at most 2 requests), the sitemap candidates (at most 15), then the first child of
+/// up to 3 valid sitemap indexes.
 pub fn side_phase(client: wire.Client, deadline_ns: u64, o: Options, final_url: std.url.Url, jar: net.CookieJar) -> SideResults
     needs { wire.Services, wire.Resolver, std.sys.Dns } {
     let r = no_side_results()
@@ -155,6 +161,14 @@ pub fn side_phase(client: wire.Client, deadline_ns: u64, o: Options, final_url: 
             r.candidates.push(address)
             r.pages.push(page)
         }
+    }
+    for i in 0..r.pages.len() {
+        if r.children.len() >= MAX_INDEX_CHILDREN { break }
+        if !scrapalyser.is_valid_sitemap(r.pages[i]) { continue }
+        let .Some(loc) = scrapalyser.first_index_child(r.pages[i]) else { continue }
+        let .Some(child) = resolve_on(origin, loc) else { continue }
+        r.children.push(side_get(client, deadline_ns, o, child, jar, false))
+        r.child_parents.push(r.candidates[i].clone())
     }
     r
 }

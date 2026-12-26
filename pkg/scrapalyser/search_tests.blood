@@ -110,3 +110,44 @@ test "outcomes when nothing came back" {
     let f = search_outcome("x", [attempt("form", 0, 0, false)], empty, no_js)
     assert f.outcome == SEARCH_FAILED && f.error is .Some("connection refused") && f.status is .None
 }
+
+/// A MediaWiki Special:Search page: the result list sits in `<main>` among page notices whose
+/// prose links ("improve it", "talk page") are page chrome, not results.
+priv const MEDIAWIKI_RESULTS: str = """
+<html><body class="mediawiki skin-vector-2022">
+<header class="vector-header"><a href="/wiki/Main_Page">Main page</a></header>
+<main id="content" class="mw-body">
+  <div class="vector-page-toolbar"><a href="/wiki/Special:Search?search=brake&amp;fulltext=1&amp;ns0=1">Articles</a></div>
+  <h1>Search results</h1>
+  <div class="mw-search-createlink"><p>The page "Brake" does not exist. You can <a href="/wiki/Help:Editing">improve it</a> or ask on the <a href="/wiki/Wikipedia_talk:Searching">talk page</a>.</p></div>
+  <div class="mw-search-results-info"><p>Results 1 &ndash; 3 of 4,512</p></div>
+  <div class="mw-search-results-container">
+    <ul class="mw-search-results">
+      <li class="mw-search-result"><div class="mw-search-result-heading"><a href="/wiki/Brake" title="Brake">Brake</a></div><div class="searchresult">A brake is a mechanical device</div></li>
+      <li class="mw-search-result"><div class="mw-search-result-heading"><a href="/wiki/Disc_brake" title="Disc brake">Disc brake</a> <span>(section <a href="/wiki/Disc_brake#Design">Design</a>)</span></div></li>
+      <li class="mw-search-result"><div class="mw-search-result-heading"><a href="/wiki/Drum_brake" title="Drum brake">Drum brake</a></div></li>
+    </ul>
+  </div>
+  <p>View (previous 20 | <a href="/w/index.php?search=brake&amp;offset=20">next 20</a>)</p>
+</main>
+<footer><a href="/wiki/Wikipedia:About">About Wikipedia</a></footer>
+</body></html>
+"""
+
+test "mediawiki search results drop page chrome" {
+    let hits = search_results(html.parse_html(MEDIAWIKI_RESULTS), "https://en.wikipedia.org/w/index.php?search=brake")
+    let urls: Vec<str> = [h.url.clone() for h in hits]
+    assert urls == ["https://en.wikipedia.org/wiki/Brake", "https://en.wikipedia.org/wiki/Disc_brake", "https://en.wikipedia.org/wiki/Drum_brake"]
+    assert hits[1].title == "Disc brake"
+}
+
+test "a run of result items wins over prose links" {
+    let page = "<main><p>Can't find it? <a href=/help/search>Read our search tips</a> or <a href=/contact>contact support</a>.</p><div class=grid><article><a href=/p/1>Front pads</a></article><article><a href=/p/2>Rear pads</a></article></div></main>"
+    let hits = search_results(html.parse_html(page), "https://a.test/search?q=pads")
+    assert [h.url.clone() for h in hits] == ["https://a.test/p/1", "https://a.test/p/2"]
+}
+
+test "a single result keeps every link" {
+    let page = "<main><p><a href=/help>Search help page</a></p><ul><li><a href=/p/1>Front pads</a></li></ul></main>"
+    assert search_results(html.parse_html(page), "https://a.test/search?q=pads").len() == 2
+}

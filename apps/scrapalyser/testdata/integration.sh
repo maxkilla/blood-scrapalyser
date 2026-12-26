@@ -7,7 +7,9 @@ bin=${SCRAPALYSER_BIN:-/tmp/scrapalyser}
 blood build scrapapp.main -o "$bin"
 python3 -I "$here/site_server.py" & s1=$!
 python3 -I "$here/site_server.py" gz & s2=$!
-trap 'kill $s1 $s2 2>/dev/null || true' EXIT
+python3 -I "$here/site_server.py" wiki & s4=$!
+python3 -I "$here/site_server.py" wiki403 & s5=$!
+trap 'kill $s1 $s2 $s4 $s5 2>/dev/null || true' EXIT
 sleep 1
 fail() { echo "FAIL: $1"; exit 1; }
 base=http://127.0.0.1:8765
@@ -23,6 +25,12 @@ echo "$out" | grep -qx "Rate limit: detected (limit: 60, remaining: none, reset:
 out=$("$bin" "$base/blocked" --allow-private-network)
 echo "$out" | grep -qx "Blocked: yes (firewall_rule, code 1020, cf-ray 8abc-SJC)" || fail "blocking"
 echo "$out" | grep -qx "Sitemap: blocked by antibot" || fail "blocked sitemap"
+echo "$out" | grep -qx "Antibot: Cloudflare (all: Cloudflare)" || fail "block blamed on the cdn"
+
+# Behind Cloudflare with nothing challenged: a CDN, not an antibot.
+out=$("$bin" "$base/cdn" --allow-private-network)
+echo "$out" | grep -qx "Antibot: none (all: )" || fail "cdn is not antibot: $out"
+echo "$out" | grep -qx "CDN: Cloudflare" || fail "cdn line: $out"
 
 out=$("$bin" "$base/account" --allow-private-network)
 echo "$out" | grep -qx "Login wall: detected: redirect (login available: true)" || fail "login redirect"
@@ -52,6 +60,18 @@ echo "$err" | python3 -c "import json,sys; d=json.load(sys.stdin); e=d[1]; asser
 
 out=$("$bin" http://127.0.0.1:8766/ --allow-private-network --json)
 echo "$out" | grep -q '"url": "http://127.0.0.1:8766/sitemap_index.xml"' || fail "raw gzip sitemap"
+
+# A sitemap declared at a REST path (like Wikipedia's): an index whose first gzip child is checked.
+out=$("$bin" http://127.0.0.1:8767/ --allow-private-network --json)
+echo "$out" | python3 -c "
+import json,sys; s=json.load(sys.stdin)['sitemap']
+assert s['found'] and s['urls']==['http://127.0.0.1:8767/w/rest.php/site/v1/sitemap/0'] and s['declared_in_robots']==1, s
+c=s['checked']; assert c[0]['kind']=='sitemapindex' and c[0]['declared'], c
+child=[x for x in c if x['from_index']]; assert len(child)==1 and child[0]['valid'] and child[0]['kind'] in ('urlset','gzip'), c
+" || fail "sitemap index with a gzip child: $out"
+# The same sitemap refused: the text line says why.
+out=$("$bin" http://127.0.0.1:8768/ --allow-private-network)
+echo "$out" | grep -qx "Sitemap: none (0 valid, 1 declared in robots; http://127.0.0.1:8768/w/rest.php/site/v1/sitemap/0 answered 403)" || fail "declared sitemap refused: $out"
 
 # --search: a search form, an OpenSearch description, no search, a blocked search page.
 out=$("$bin" "$base/shop" --allow-private-network --json --search "brake pads")
@@ -165,7 +185,7 @@ class Proxy(BaseHTTPRequestHandler):
 ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Proxy).serve_forever()
 PY
 python3 -I "$proxydir/proxy.py" 8799 & s3=$!
-trap 'kill $s1 $s2 $s3 2>/dev/null || true; rm -rf "$proxydir"' EXIT
+trap 'kill $s1 $s2 $s3 $s4 $s5 2>/dev/null || true; rm -rf "$proxydir"' EXIT
 sleep 1
 
 set +e

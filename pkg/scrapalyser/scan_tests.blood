@@ -41,8 +41,26 @@ test "a blocked page nulls the page parts" {
 
 test "every report key is present in json" {
     let j = std.json.encode(scan(input_for(403, [], "x")))
-    for k in ["url", "scanned_at", "status", "blocked", "blocking", "antibot", "technology", "js_required", "api", "embedded_data", "robots_txt", "sitemap", "rate_limit", "login_wall", "proxy", "search"] {
+    for k in ["url", "scanned_at", "status", "blocked", "blocking", "antibot", "cdn", "technology", "js_required", "api", "embedded_data", "robots_txt", "sitemap", "rate_limit", "login_wall", "proxy", "search"] {
         assert j.contains("\"$k\":")
     }
     assert j.contains("\"technology\":null") && j.contains("\"proxy\":null")
+}
+
+test "cloudflare as a cdn is not an antibot" {
+    // example.com: cf-ray and a Cloudflare server header, nothing challenged.
+    let r = scan(input_for(200, [("cf-ray", "8f1-SJC"), ("server", "cloudflare"), ("cf-cache-status", "HIT")], "<p>Example Domain</p>"))
+    assert !r.antibot.detected && r.antibot.name is .None && r.antibot.all.is_empty()
+    assert r.cdn == ["Cloudflare"]
+    assert render_text(r).contains("\nAntibot: none (all: )\nCDN: Cloudflare\n")
+}
+
+test "a cloudflare challenge names cloudflare" {
+    let r = scan(input_for(403, [("cf-ray", "8f1-SJC"), ("cf-mitigated", "challenge")], "<title>Just a moment...</title><script>window._cf_chl_opt={}</script>"))
+    assert r.blocked && r.antibot.name is .Some("Cloudflare") && r.cdn == ["Cloudflare"]
+}
+
+test "a block with no antibot of its own is blamed on the cdn" {
+    let r = scan(input_for(403, [("x-amz-cf-id", "abc")], "<h1>403 ERROR</h1>The request could not be satisfied."))
+    assert r.blocked && r.antibot.all == ["CloudFront"] && r.cdn == ["CloudFront"]
 }

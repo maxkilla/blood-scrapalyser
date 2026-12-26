@@ -26,6 +26,7 @@ pub fn render_text(r: Report) -> str {
         .None => lines.push(if r.blocked { "Blocked: yes" } else { "Blocked: no" })
     }
     lines.push("Antibot: ${or_none(r.antibot.name)} (all: ${std.text.join(r.antibot.all, ", ")})")
+    lines.push("CDN: ${if r.cdn.is_empty() { "none" } else { std.text.join(r.cdn, ", ") }}")
     if r.blocked {
         lines.push("Technology: $BLOCKED")
         lines.push("JS required: $BLOCKED")
@@ -52,7 +53,11 @@ pub fn render_text(r: Report) -> str {
         }
         lines.push("robots.txt: $robots_line")
         let sitemap_line = match r.sitemap {
-            .Some(sm) => "${or_none(sm.url)} (${sm.urls.len()} valid, ${sm.declared_in_robots} declared in robots)"
+            .Some(sm) => {
+                let why = sitemap_miss_reasons(sm.checked)
+                let tail = if sm.found || why.is_empty() { "" } else { "; ${std.text.join(why, ", ")}" }
+                "${or_none(sm.url)} (${sm.urls.len()} valid, ${sm.declared_in_robots} declared in robots$tail)"
+            }
             .None => "none (0 valid, 0 declared in robots)"
         }
         lines.push("Sitemap: $sitemap_line")
