@@ -30,5 +30,7 @@ Copyright (c) 2026 alex34500
 
 Other parts keep their own licences: the packages vendored from Vein
 (https://github.com/ferdiunal/vein) and apps/scrapalyser/scrapalyser-browser.py
-are under the Apache License 2.0 (see LICENSE-vein and NOTICE-vein), and
-pkg/regex and pkg/verify keep the licence files that came with them.
+are under the Apache License 2.0 (see LICENSE-vein and NOTICE-vein);
+pkg/brotli and pkg/h2 keep the LICENSE files in their folders; and pkg/regex
+and pkg/verify come from Blood (https://github.com/anomalyco/blood) under the
+MIT License, Copyright (c) 2026 Anomaly.
