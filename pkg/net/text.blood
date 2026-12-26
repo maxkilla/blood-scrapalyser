@@ -114,25 +114,3 @@ priv fn is_in_set(edges: [u32], c: u32) -> bool {
     }
     from % 2 == 1
 }
-
-/// Looks `name` up in `table`, which has one name a line, sorted by bytes. A name ends at the first
-/// byte that is not above a space, or with the table. Returns the offset of that end.
-priv fn find_name(table: [u8], name: [u8]) -> Option<u64> {
-    let from: u64 = 0
-    let to = table.len()
-    while from < to {
-        let start = from + (to - from) / 2
-        while start > from && table[start - 1] != '\n' { start -= 1 }
-        let end = start
-        while end < table.len() && table[end] > ' ' { end += 1 }
-        match std.bytes.cmp(table[start..end], name) {
-            .Equal => return .Some(end)
-            .Greater => { to = start }
-            .Less => {
-                while end < table.len() && table[end] != '\n' { end += 1 }
-                from = end + 1
-            }
-        }
-    }
-    .None
-}

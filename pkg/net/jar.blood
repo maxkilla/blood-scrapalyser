@@ -330,7 +330,7 @@ priv fn import_cookie(mut jar: CookieJar, move cookie: CookieInfo, from_url: boo
     let same_site = parse_same_site(cookie.same_site)
     if domain.is_empty() || domain.starts_with(".") || same_site is .None && !cookie.secure { return }
     let path: str = if cookie.path.is_empty() { "/" } else { cookie.path }
-    let is_alone = is_ip_address(domain) || is_public_suffix(domain) && domain != "localhost"
+    let is_alone = is_ip_address(domain) || suffix.is_public_suffix(domain) && domain != "localhost"
     // A dot before a public suffix is still an explicit `Domain`, which `__Host-` forbids.
     let has_domain = !from_url && !(is_alone && !trim_space(cookie.domain).starts_with("."))
     if !prefix_allows(cookie.name, cookie.secure, has_domain, .Some(path.clone())) { return }

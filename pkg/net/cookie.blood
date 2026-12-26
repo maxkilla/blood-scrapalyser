@@ -225,7 +225,7 @@ priv fn resolve_cookie_domain(origin_host: str, domain_attribute: Option<str>) -
     if domain.is_empty() { return .None }
     // An IP address matches only itself (RFC 6265 5.1.3). The suffix rule below would let a server at
     // 192.168.1.100 set a cookie for 168.1.100, which then goes to 10.168.1.100.
-    if is_public_suffix(domain) || is_ip_address(origin) || is_ip_address(domain) {
+    if suffix.is_public_suffix(domain) || is_ip_address(origin) || is_ip_address(domain) {
         return if domain == origin { .Some((origin, true)) } else { .None }
     }
     if domain == origin || is_below(origin, domain) { .Some((domain, false)) } else { .None }
@@ -243,17 +243,6 @@ priv fn domain_matches(host: str, domain: str) -> bool {
     if host.eq_ignore_ascii_case(domain) { return true }
     // Only a match pays for reading the addresses.
     is_below(host, domain) && !is_ip_address(host) && !is_ip_address(domain)
-}
-
-/// Whether `host` is an IPv4 address, or an IPv6 address with or without brackets.
-priv fn is_ip_address(host: str) -> bool { parse_host_address(host) is .Some(_) }
-
-priv fn parse_host_address(host: str) -> Option<std.sys.IpAddr> {
-    let from: u64 = 0
-    let to = host.len()
-    while from < to && host.byte(from) == '[' { from += 1 }
-    while to > from && host.byte(to - 1) == ']' { to -= 1 }
-    try std.sys.IpAddr.parse_bytes(host[from..to])
 }
 
 /// The rules of the `__Host-` and `__Secure-` name prefixes (RFC 6265bis 4.1.3). A sibling or parent
@@ -288,8 +277,8 @@ priv fn is_secure_context(url: std.url.Url) -> bool {
 /// host where there is none, as for an IP address, `localhost` or `github.io` itself.
 pub fn same_site(source: std.url.Url, target: std.url.Url) -> bool {
     if source.scheme != target.scheme || source.host.is_empty() || target.host.is_empty() { return false }
-    let from: view str = registrable_domain(source.host) ?? source.host
-    let to: view str = registrable_domain(target.host) ?? target.host
+    let from: view str = suffix.registrable_domain(source.host) ?? source.host
+    let to: view str = suffix.registrable_domain(target.host) ?? target.host
     from.eq_ignore_ascii_case(to)
 }
 
