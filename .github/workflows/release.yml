@@ -39,7 +39,7 @@ jobs:
       - name: Package
         run: |
           dir=$(mktemp -d)
-          cp /tmp/scrapalyser apps/scrapalyser/scrapalyser-browser.py README.md CHANGELOG.md LICENSE-vein NOTICE-vein "$dir"/
+          cp /tmp/scrapalyser apps/scrapalyser/scrapalyser-browser.py README.md CHANGELOG.md LICENSE LICENSE-vein NOTICE-vein "$dir"/
           tar -C "$dir" -czf "/tmp/scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz" .
           (cd /tmp && sha256sum "scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz" > "scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz.sha256")
 

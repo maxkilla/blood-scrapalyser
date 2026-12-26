@@ -228,3 +228,10 @@ blood lint --dead --entry scrapapp.main pkg/scrapalyser apps/scrapalyser
 blood test pkg/scrapalyser pkg/suffix pkg/dump apps/scrapalyser
 sh apps/scrapalyser/testdata/integration.sh
 ```
+
+## License
+
+MIT (see `LICENSE`). The detection rules come from the MIT-licensed Python
+[scrapalyser](https://github.com/codesme34/scrapalyser); the code vendored from
+[Vein](https://github.com/ferdiunal/vein) stays under the Apache License 2.0 (`LICENSE-vein`,
+`NOTICE-vein`).
