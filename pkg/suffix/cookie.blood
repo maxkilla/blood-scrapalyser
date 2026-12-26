@@ -1,0 +1,10 @@
+/// Whether `host` is an IPv4 address, or an IPv6 address with or without brackets.
+pub fn is_ip_address(host: str) -> bool { parse_host_address(host) is .Some(_) }
+
+pub fn parse_host_address(host: str) -> Option<std.sys.IpAddr> {
+    let from: u64 = 0
+    let to = host.len()
+    while from < to && host.byte(from) == '[' { from += 1 }
+    while to > from && host.byte(to - 1) == ']' { to -= 1 }
+    try std.sys.IpAddr.parse_bytes(host[from..to])
+}
