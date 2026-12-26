@@ -180,15 +180,15 @@ Tasks 4-9 follow TDD: write fixture tests, run `blood test pkg/scrapalyser`, imp
 
 ### Task 10: Robots evaluation (`robots.blood`)
 
-- [ ] Tests: `Sitemap:` parsing, `*` rules, `Crawl-delay`, empty/absent robots.
-- [ ] Implementation: `declared_sitemaps`, `evaluate` returning `RobotsInfo`.
-- [ ] Run tests, commit `feat(scrapalyser): add robots.txt evaluation`.
+- [x] Tests: `Sitemap:` parsing, `*` rules, `Crawl-delay`, empty/absent robots.
+- [x] Implementation: `declared_sitemaps`, `evaluate` returning `RobotsInfo`.
+- [x] Run tests, commit `feat(scrapalyser): add robots.txt evaluation`.
 
 ### Task 11: Sitemap evaluation (`sitemap.blood`)
 
-- [ ] Tests: valid XML, `.gz` validity, placeholder status 0, `urls` order.
-- [ ] Implementation: `is_valid`, `evaluate` with one-to-one candidate/page pairing.
-- [ ] Run tests, commit `feat(scrapalyser): add sitemap validation`.
+- [x] Tests: valid XML, `.gz` validity, placeholder status 0, `urls` order.
+- [x] Implementation: `is_valid`, `evaluate` with one-to-one candidate/page pairing.
+- [x] Run tests, commit `feat(scrapalyser): add sitemap validation`.
 
 ### Task 12: Scan orchestration (`scan.blood`)
 

@@ -1,0 +1,105 @@
+/// Ported from upstream `tests/test_robots.py`, split between robots and sitemap.
+namespace scrapalyser
+
+priv const BASE: str = "https://shop.test"
+priv const SITEMAP_XML: str = "<?xml version=\"1.0\"?><urlset><url><loc>https://shop.test/a</loc></url></urlset>"
+
+priv fn robots_page(text: str) -> Option<SidePage> {
+    .Some(SidePage { url: "https://shop.test/robots.txt", status: 200, content_type: "text/plain", text: text.clone(), gzip_ok: false })
+}
+
+priv fn page(url: str, status: u16, ctype: str, text: str) -> SidePage {
+    SidePage { url: url.clone(), status, content_type: ctype.clone(), text: text.clone(), gzip_ok: false }
+}
+
+priv fn failed(url: str) -> SidePage { page(url, 0, "", "") }
+
+test "rules and declared sitemaps" {
+    let txt = "User-agent: *\nDisallow: /account/\nCrawl-delay: 5\nSitemap: https://shop.test/sitemap-products.xml\nSitemap: https://shop.test/sitemap-pages.xml\nSitemap: https://shop.test/sitemap-dead.xml\n"
+    let r = evaluate_robots(robots_page(txt), "https://shop.test/products/1")
+    assert r.found && r.url is .Some("https://shop.test/robots.txt") && r.allowed is .Some(true) && r.crawl_delay == .Some(5.0)
+    let declared = declared_sitemaps(robots_page(txt))
+    assert declared == ["https://shop.test/sitemap-products.xml", "https://shop.test/sitemap-pages.xml", "https://shop.test/sitemap-dead.xml"]
+    let pages: Vec<SidePage> = [
+        page(declared[0], 200, "application/xml", SITEMAP_XML),
+        page(declared[1], 200, "text/plain", SITEMAP_XML),
+        page(declared[2], 404, "text/html", "not found"),
+    ]
+    let s = evaluate_sitemap(declared.clone(), pages, 3)
+    assert s.urls == ["https://shop.test/sitemap-products.xml", "https://shop.test/sitemap-pages.xml"]
+    assert s.url is .Some("https://shop.test/sitemap-products.xml") && s.declared_in_robots == 3
+}
+
+test "disallowed page" {
+    let r = evaluate_robots(robots_page("User-agent: *\nDisallow: /products/\n"), "https://shop.test/products/1")
+    assert r.allowed is .Some(false)
+}
+
+test "a dead declared sitemap falls back to the usual paths" {
+    let candidates: Vec<str> = ["https://shop.test/gone.xml", "https://shop.test/sitemap.xml", "https://shop.test/sitemaps.xml"]
+    let pages: Vec<SidePage> = [page(candidates[0], 404, "", ""), page(candidates[1], 200, "", SITEMAP_XML), page(candidates[2], 200, "application/xml", SITEMAP_XML)]
+    assert evaluate_sitemap(candidates.clone(), pages, 1).urls == ["https://shop.test/sitemap.xml"]
+}
+
+test "an html page on a sitemap path is not a sitemap" {
+    let c: Vec<str> = ["https://shop.test/sitemap.xml"]
+    let s = evaluate_sitemap(c.clone(), [page(c[0], 200, "text/html", "<html><body>Home</body></html>")], 0)
+    assert !s.found
+}
+
+test "without declared sitemaps only the first usual path is kept" {
+    let c: Vec<str> = ["https://shop.test/sitemap.xml", "https://shop.test/sitemaps.xml"]
+    let s = evaluate_sitemap(c.clone(), [failed(c[0]), page(c[1], 200, "", SITEMAP_XML)], 0)
+    assert s.urls == ["https://shop.test/sitemaps.xml"]
+    let both = evaluate_sitemap(c.clone(), [page(c[0], 200, "", SITEMAP_XML), page(c[1], 200, "", SITEMAP_XML)], 0)
+    assert both.urls == ["https://shop.test/sitemap.xml"]
+}
+
+test "nothing found" {
+    let r = evaluate_robots(.None, "https://shop.test/")
+    assert !r.found && r.url is .None && r.allowed is .None && r.crawl_delay is .None
+    let s = evaluate_sitemap([], [], 0)
+    assert !s.found && s.url is .None && s.urls.is_empty() && s.declared_in_robots == 0
+}
+
+test "gzip sitemaps are valid by suffix, type or decompression" {
+    assert is_valid_sitemap(page("https://shop.test/s.xml.gz", 200, "application/octet-stream", ""))
+    assert is_valid_sitemap(page("https://shop.test/s", 200, "application/x-gzip", ""))
+    assert is_valid_sitemap(SidePage { url: "https://shop.test/s", status: 200, content_type: "", text: SITEMAP_XML, gzip_ok: true })
+    assert !is_valid_sitemap(page("https://shop.test/s.xml.gz", 404, "", ""))
+    assert !is_valid_sitemap(failed("https://shop.test/s.xml"))
+}
+
+test "longest match wins and allow wins ties" {
+    let txt = "User-agent: *\nDisallow: /shop\nAllow: /shop/public\nDisallow: /x\nAllow: /x\n"
+    assert evaluate_robots(robots_page(txt), "https://shop.test/shop/public/a").allowed is .Some(true)
+    assert evaluate_robots(robots_page(txt), "https://shop.test/shop/cart").allowed is .Some(false)
+    assert evaluate_robots(robots_page(txt), "https://shop.test/x").allowed is .Some(true)
+}
+
+test "wildcards, anchors and queries" {
+    assert robots_pattern_matches("/*.pdf$", "/docs/a.pdf")
+    assert !robots_pattern_matches("/*.pdf$", "/docs/a.pdf?x=1")
+    assert robots_pattern_matches("/*?sort=", "/list?sort=asc")
+    assert robots_pattern_matches("/", "/anything")
+    assert !robots_pattern_matches("/a$", "/ab")
+    let r = evaluate_robots(robots_page("User-agent: *\nDisallow: /*?sort=\n"), "https://shop.test/list?sort=asc")
+    assert r.allowed is .Some(false)
+}
+
+test "only the star group counts" {
+    let txt = "User-agent: Googlebot\nDisallow: /\nCrawl-delay: 9\n\nUser-agent: *\nDisallow: /private\n"
+    let r = evaluate_robots(robots_page(txt), "https://shop.test/products")
+    assert r.allowed is .Some(true) && r.crawl_delay is .None
+}
+
+test "conflicting and invalid crawl delays" {
+    let txt = "User-agent: *\nCrawl-delay: -1\nCrawl-delay: soon\nCrawl-delay: 2.5\nCrawl-delay: 7\n"
+    assert evaluate_robots(robots_page(txt), "https://shop.test/").crawl_delay == .Some(2.5)
+}
+
+test "an empty or failed robots.txt is not found" {
+    assert !evaluate_robots(robots_page("   \n"), "https://shop.test/").found
+    let bad: Option<SidePage> = .Some(page("https://shop.test/robots.txt", 404, "", "User-agent: *"))
+    assert !evaluate_robots(bad, "https://shop.test/").found
+}

@@ -1,0 +1,41 @@
+/// Which fetched sitemap candidates are real sitemaps.
+namespace scrapalyser
+
+/// Only the start of a sitemap is read: enough to recognise it.
+pub const SITEMAP_PEEK_BYTES: u64 = 2048
+
+/// Most declared sitemaps checked; big sites declare dozens.
+pub const MAX_SITEMAPS_CHECKED: u64 = 10
+
+/// A 200 answer that is gzip or starts like XML.
+pub fn is_valid_sitemap(page: SidePage) -> bool {
+    if page.status != 200 { return false }
+    if page.gzip_ok { return true }
+    let ctype = std.text.ascii_lower_str(page.content_type)
+    if std.text.ascii_lower_str(page.url).ends_with(".gz") || ctype.contains("gzip") { return true }
+    let cut = page.text.floor_char_boundary(std.num.min(page.text.len(), SITEMAP_PEEK_BYTES))
+    let head = std.text.ascii_lower_str(std.text.trim_start(page.text[..cut]))
+    ctype.contains("xml") || head.contains("<urlset") || head.contains("<sitemapindex") || head.contains("<?xml")
+}
+
+/// Pages come one per candidate, in fetch order: the declared ones (at most 10) first, then the
+/// usual paths. Declared sitemaps that work are all kept; otherwise only the first usual path
+/// that works, since those often point to the same file.
+pub fn evaluate_sitemap(candidates: Vec<str>, pages: Vec<SidePage>, declared_count: u64) -> SitemapInfo {
+    let n = std.num.min(candidates.len(), pages.len())
+    let declared_n = std.num.min(std.num.min(declared_count, MAX_SITEMAPS_CHECKED), n)
+    let urls: Vec<str> = []
+    for i in 0..declared_n {
+        if is_valid_sitemap(pages[i]) { urls.push(candidates[i].clone()) }
+    }
+    if urls.is_empty() {
+        for i in declared_n..n {
+            if is_valid_sitemap(pages[i]) {
+                urls.push(candidates[i].clone())
+                break
+            }
+        }
+    }
+    let first: Option<str> = if urls.is_empty() { .None } else { .Some(urls[0].clone()) }
+    SitemapInfo { found: !urls.is_empty(), url: first, urls, declared_in_robots: declared_count }
+}
