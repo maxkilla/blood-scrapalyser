@@ -67,9 +67,26 @@ pub struct SitemapInfo {
     pub checked: Vec<SitemapCheck> = []
 }
 
+/// One redirect: the URL that answered, its status, and where it sent the client.
+@derive(std.Json)
+pub struct Redirect { pub url: str, pub status: u16, pub location: str }
+
+/// How long the page took. Never set by the detectors, only by the CLI that timed the requests.
+@derive(std.Json, Copy)
+pub struct Timing {
+    /// From the first request to the last byte of the final page, redirects included.
+    pub total_ms: u64
+    /// From the final request to its status and headers.
+    pub first_byte_ms: u64
+}
+
 @derive(std.Json)
 pub struct Report {
     pub url: str
+    /// Where the redirects ended.
+    pub final_url: str = ""
+    pub redirects: Vec<Redirect> = []
+    pub timing: Option<Timing> = .None
     pub scanned_at: str
     pub status: u16
     pub blocked: bool
@@ -109,6 +126,8 @@ pub struct ScanInput {
     pub url: str
     /// The URL after redirects.
     pub final_url: str
+    pub redirects: Vec<Redirect> = []
+    pub timing: Option<Timing> = .None
     pub scanned_at: str
     pub status: u16
     /// Lowercased names, trimmed values, duplicates kept in order.

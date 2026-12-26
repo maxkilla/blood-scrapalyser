@@ -41,7 +41,7 @@ test "a blocked page nulls the page parts" {
 
 test "every report key is present in json" {
     let j = std.json.encode(scan(input_for(403, [], "x")))
-    for k in ["url", "scanned_at", "status", "blocked", "blocking", "verdict", "antibot", "cdn", "technology", "js_required", "api", "embedded_data", "robots_txt", "sitemap", "rate_limit", "login_wall", "proxy", "search"] {
+    for k in ["url", "final_url", "redirects", "timing", "scanned_at", "status", "blocked", "blocking", "verdict", "antibot", "cdn", "technology", "js_required", "api", "embedded_data", "robots_txt", "sitemap", "rate_limit", "login_wall", "proxy", "search"] {
         assert j.contains("\"$k\":")
     }
     assert j.contains("\"technology\":null") && j.contains("\"proxy\":null")

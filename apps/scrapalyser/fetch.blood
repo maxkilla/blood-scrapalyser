@@ -129,7 +129,16 @@ pub struct Fetched {
     /// The body as it came, decompressed, for fetch's non-HTML answers.
     pub body: Vec<u8>
     pub content_type: Option<str>
+    /// Each redirect followed, in order.
+    pub redirects: Vec<scrapalyser.Redirect> = []
+    /// From the first request to the last byte of the final answer, redirects included.
+    pub elapsed_ms: u64 = 0
+    /// From the final request to its first answer (status and headers).
+    pub first_byte_ms: u64 = 0
 }
+
+/// Whole milliseconds from one clock reading to a later one.
+pub fn ms_between(from_ns: u64, to_ns: u64) -> u64 { if to_ns <= from_ns { 0 } else { (to_ns - from_ns) / 1_000_000 } }
 
 /// Nanoseconds left before `deadline_ns`, never negative.
 pub fn remaining_ns(deadline_ns: u64) -> u64 needs { std.sys.Clock } {
@@ -198,6 +207,8 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
     let .Ok(start) = first else { fail fetch_error("this is not a URL") }
     let url = start.clone()
     let count: u64 = 0
+    let started = std.sys.Clock.now()
+    let hops: Vec<scrapalyser.Redirect> = []
     loop {
         if url.scheme != "http" && url.scheme != "https" { fail fetch_error("only http and https can be scanned, not ${url.scheme}") }
         refuse_private_host(o, url)?
@@ -208,7 +219,9 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
                 refuse_remote_resolved_target(o, url)?
             }
         let request = new_request(url, o, jar, deadline_ns, std.u64.MAX, MAX_BODY)?
+        let sent_at = std.sys.Clock.now()
         let sent = try client.send(request)
+        let answered_at = std.sys.Clock.now()
         let next: Option<std.url.Url> = .None
         match move sent {
             .Err(e) => {
@@ -226,6 +239,7 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
                     count += 1
                     let resolved = try url.resolve(to)
                     let .Ok(target) = resolved else { fail fetch_error("a redirect to something that is not a URL") }
+                    hops.push(scrapalyser.Redirect { url: url.href(), status: answer.status, location: target.href() })
                     next = .Some(target)
                 } else {
                     let body: Vec<u8> = []
@@ -240,6 +254,7 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
                     return Fetched {
                         url: url_text.clone(), final_url: url.clone(), status: answer.status
                         headers, cookies, tree: html.parse_html(text), html: text, body, content_type
+                        redirects: hops, elapsed_ms: ms_between(started, std.sys.Clock.now()), first_byte_ms: ms_between(sent_at, answered_at)
                     }
                 }
             }

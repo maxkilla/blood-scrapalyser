@@ -16,6 +16,8 @@ base=http://127.0.0.1:8765
 
 out=$("$bin" "$base/old" --allow-private-network)
 echo "$out" | grep -qx "Status: 200" || fail "redirect followed"
+echo "$out" | grep -qx "Final URL: $base/ (1 redirect: 301 $base/old)" || fail "redirect chain: $out"
+echo "$out" | grep -q "^Response time: [0-9]* ms (first byte [0-9]* ms)$" || fail "timing: $out"
 echo "$out" | grep -qx "Technology: Next.js" || fail "technology"
 echo "$out" | grep -qx "API endpoints: https://api.shop.test/v1/items" || fail "api"
 echo "$out" | grep -qx "robots.txt: allowed (crawl-delay: 2.0)" || fail "robots"
@@ -35,6 +37,8 @@ echo "$out" | grep -qx "Strategy: static fetch OK (plain HTML with no protection
 out=$("$bin" "$base/blocked" --allow-private-network --json)
 echo "$out" | python3 -c "import json,sys; v=json.load(sys.stdin)['verdict']; assert v['strategy']=='residential_ip' and v['reasons'], v" || fail "blocked verdict: $out"
 
+out=$("$bin" "$base/account" --allow-private-network --json)
+echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); r=d['redirects']; assert d['final_url'].startswith('$base/login') and r[0]['status']==302 and r[0]['location']==d['final_url'] and d['timing']['total_ms']>=0, d" || fail "login redirect json: $out"
 out=$("$bin" "$base/account" --allow-private-network)
 echo "$out" | grep -qx "Login wall: detected: redirect (login available: true)" || fail "login redirect"
 

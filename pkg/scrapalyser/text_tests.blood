@@ -5,6 +5,7 @@ test "a full text report" {
     r.proxy = .Some("http://proxy.test:8080")
     let want = std.text.join([
         "URL: https://shop.test/products/1",
+        "Final URL: https://shop.test/products/1 (no redirects)",
         "Status: 200",
         "Strategy: static fetch OK (the page is drawn by JavaScript, but its data is embedded (Next.js (__NEXT_DATA__)); the site sends rate limit headers (limit 60))",
         "Blocked: no",
@@ -29,6 +30,7 @@ test "a blocked text report" {
     let got = render_text(scan(input_for(403, [("cf-ray", "abc-MRS")], "error code: 1020")))
     let want = std.text.join([
         "URL: https://shop.test/products/1",
+        "Final URL: https://shop.test/products/1 (no redirects)",
         "Status: 403",
         "Strategy: needs residential IP (a firewall rule refuses this request by Cloudflare: a residential IP may pass)",
         "Blocked: yes (firewall_rule, code 1020, cf-ray abc-MRS)",
@@ -89,4 +91,15 @@ test "a search section prints after the report" {
     assert text.ends_with("Proxy: none\nSearch \"pads\": ok via form (https://a.test/?s=pads), 1 results\n  1. Brake pads - https://a.test/p/1")
     r.search = .Some(search_info("pads", SEARCH_NOT_FOUND, .Some("nothing found")))
     assert render_text(r).ends_with("Search \"pads\": no_search_found: nothing found")
+}
+
+test "redirects and timing print under the url" {
+    let r = scan(input_for(200, [], "<p>x</p>"))
+    r.final_url = "https://shop.test/products/1"
+    r.redirects = [Redirect { url: "http://shop.test/p/1", status: 301, location: "https://shop.test/p/1" }, Redirect { url: "https://shop.test/p/1", status: 302, location: "https://shop.test/products/1" }]
+    r.timing = .Some(Timing { total_ms: 412, first_byte_ms: 120 })
+    let text = render_text(r)
+    assert text.contains("\nFinal URL: https://shop.test/products/1 (2 redirects: 301 http://shop.test/p/1, 302 https://shop.test/p/1)\nResponse time: 412 ms (first byte 120 ms)\n")
+    let j = std.json.encode(r)
+    assert j.contains("\"final_url\":\"https://shop.test/products/1\"") && j.contains("\"timing\":{\"total_ms\":412,\"first_byte_ms\":120}")
 }

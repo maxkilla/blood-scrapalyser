@@ -5,6 +5,9 @@ namespace scrapalyser
 /// parts; the parts that depend on the page are null.
 pub fn scan(input: ScanInput) -> Report {
     let r = scan_facts(input)
+    r.final_url = input.final_url.clone()
+    r.redirects = input.redirects.clone()
+    r.timing = input.timing
     r.verdict = .Some(decide(r))
     r
 }
