@@ -1,0 +1,27 @@
+/// Ported from upstream `tests/test_detectors.py`.
+namespace scrapalyser
+
+priv fn needs_js(page: str) -> bool { detect_js_required(html.parse_html(page)) }
+
+test "a spa shell needs js" {
+    assert needs_js("<div id=\"root\"></div>${std.text.repeat("<script src='a.js'></script>", 4)}")
+}
+
+test "a server rendered page does not need js" {
+    let text = "<p>${std.text.repeat("Annonce Audi A3 très bon état. ", 40)}</p>"
+    assert !needs_js("<div id=\"__next\">$text</div><script id=\"__NEXT_DATA__\">{}</script>")
+}
+
+test "inline json is not visible text" {
+    let big = "{\"a\": \"${std.text.repeat("x", 5000)}\"}"
+    assert needs_js("<div id=\"root\"></div><script>$big</script>${std.text.repeat("<script src='a.js'></script>", 4)}")
+}
+
+test "no scripts means no js" {
+    assert !needs_js("<div id=\"root\"></div>")
+}
+
+test "many scripts and little text need js without a mount point" {
+    assert needs_js("<p>hi</p>${std.text.repeat("<script src='a.js'></script>", 4)}")
+    assert !needs_js("<p>hi</p>${std.text.repeat("<script src='a.js'></script>", 3)}")
+}

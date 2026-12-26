@@ -155,11 +155,11 @@ git commit -m "feat(scrapalyser): add pure model and DOM helpers"
 
 **Files:** Create `pkg/scrapalyser/antibot.blood`, `pkg/scrapalyser/antibot_tests.blood`. Data from `/tmp/scrapalyser/scrapalyser/modules/antibot.py`.
 
-- [ ] **Step 1: Write failing tests** for all 12 vendors, stacking, ordering, custom header, suspicious cookies + obfuscated script.
+- [x] **Step 1: Write failing tests** for all 12 vendors, stacking, ordering, custom header, suspicious cookies + obfuscated script.
 
-- [ ] **Step 2: Implement `antibot.blood`** — port SIGNATURES, CUSTOM_ANTIBOT_HEADERS, SUSPICIOUS_COOKIE_PATTERN from upstream.
+- [x] **Step 2: Implement `antibot.blood`** — port SIGNATURES, CUSTOM_ANTIBOT_HEADERS, SUSPICIOUS_COOKIE_PATTERN from upstream.
 
-- [ ] **Step 3: Run** `blood test pkg/scrapalyser`, commit `feat(scrapalyser): port antibot signature detection`.
+- [x] **Step 3: Run** `blood test pkg/scrapalyser`, commit `feat(scrapalyser): port antibot signature detection`.
 
 ---
 
@@ -167,8 +167,8 @@ git commit -m "feat(scrapalyser): add pure model and DOM helpers"
 
 Tasks 4-9 follow TDD: write fixture tests, run `blood test pkg/scrapalyser`, implement module, rerun tests, commit.
 
-Task 4: Technology (`technology.blood`) — port 12 signatures.
-Task 5: JS required (`js_check.blood`) — count scripts, visible text < 500, SPA mount IDs.
+- [x] Task 4: Technology (`technology.blood`) — port 12 signatures.
+- [x] Task 5: JS required (`js_check.blood`) — count scripts, visible text < 500, SPA mount IDs.
 Task 6: Embedded data (`embedded_data.blood`) — JSON-LD, script IDs, window vars, Next Flight.
 Task 7: API endpoints (`api.blood`) — CSP, `__NEXT_DATA__`, inline patterns, domain exclusion.
 Task 8: Rate limit (`rate_limit.blood`) — 12-entry HEADERS map.
