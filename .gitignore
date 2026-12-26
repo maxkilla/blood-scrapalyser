@@ -1,0 +1,22 @@
+#
+# Blood scrapalyser — gitignore
+#
+# Build artifacts
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+*.bin
+
+# Blood build output
+/tmp/vein-bin
+/tmp/*
+
+# Local state
+.vscode/
+*.swp
+*.swo
+
+# Blood cache
+.blood/
