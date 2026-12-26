@@ -4,6 +4,12 @@ namespace scrapalyser
 /// The report for a fetched page. A blocked page keeps only the blocking, antibot and rate limit
 /// parts; the parts that depend on the page are null.
 pub fn scan(input: ScanInput) -> Report {
+    let r = scan_facts(input)
+    r.verdict = .Some(decide(r))
+    r
+}
+
+priv fn scan_facts(input: ScanInput) -> Report {
     let blocked = is_blocked(input.status, input.headers, input.tree, input.html)
     let antibot = detect_antibot(input.headers, input.cookies, input.tree)
     let cdn = detect_cdn(input.headers, input.cookies)

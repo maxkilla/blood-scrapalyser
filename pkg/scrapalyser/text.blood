@@ -16,6 +16,7 @@ pub fn render_text(r: Report) -> str {
     let lines: Vec<str> = []
     lines.push("URL: ${r.url}")
     lines.push("Status: ${r.status}")
+    if r.verdict is .Some(v) { lines.push("Strategy: ${strategy_label(v.strategy)} (${std.text.join(v.reasons, "; ")})") }
     match r.blocking {
         .Some(b) => {
             let detail = b.reason.clone()

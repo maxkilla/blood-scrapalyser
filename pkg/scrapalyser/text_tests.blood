@@ -6,6 +6,7 @@ test "a full text report" {
     let want = std.text.join([
         "URL: https://shop.test/products/1",
         "Status: 200",
+        "Strategy: static fetch OK (the page is drawn by JavaScript, but its data is embedded (Next.js (__NEXT_DATA__)); the site sends rate limit headers (limit 60))",
         "Blocked: no",
         "Antibot: none (all: )",
         "CDN: none",
@@ -29,6 +30,7 @@ test "a blocked text report" {
     let want = std.text.join([
         "URL: https://shop.test/products/1",
         "Status: 403",
+        "Strategy: needs residential IP (a firewall rule refuses this request by Cloudflare: a residential IP may pass)",
         "Blocked: yes (firewall_rule, code 1020, cf-ray abc-MRS)",
         "Antibot: Cloudflare (all: Cloudflare)",
         "CDN: Cloudflare",

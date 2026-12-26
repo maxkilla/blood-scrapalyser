@@ -1,0 +1,42 @@
+namespace scrapalyser
+
+priv fn strategy_of(status: u16, headers: Vec<(str, str)>, page: str) -> str {
+    let r = scan(input_for(status, headers, page))
+    let .Some(v) = r.verdict else { return "" }
+    v.strategy.clone()
+}
+
+test "plain html is a static fetch" {
+    let r = scan(input_for(200, [], "<html><body><h1>Example Domain</h1><p>${std.text.repeat("Some text. ", 80)}</p></body></html>"))
+    let .Some(v) = r.verdict else { fail std.NotFound {} }
+    assert v.strategy == STRATEGY_STATIC && v.reasons == ["plain HTML with no protection in the way"]
+}
+
+test "cloudflare as a cdn alone stays a static fetch" {
+    assert strategy_of(200, [("cf-ray", "8f1-SJC"), ("server", "cloudflare")], "<p>${std.text.repeat("Example text. ", 60)}</p>") == STRATEGY_STATIC
+}
+
+test "a javascript shell needs rendering unless its data is embedded" {
+    assert strategy_of(200, [], "<div id=\"root\"></div><script src=\"/app.js\"></script>") == STRATEGY_JS
+    // NEXT_PAGE is a shell, but __NEXT_DATA__ holds its data.
+    assert strategy_of(200, [], NEXT_PAGE) == STRATEGY_STATIC
+}
+
+test "blocks map to a strategy" {
+    assert strategy_of(403, [("cf-ray", "x")], "error code: 1020") == STRATEGY_RESIDENTIAL
+    assert strategy_of(403, [("cf-ray", "x")], "error code: 1010") == STRATEGY_JS
+    assert strategy_of(429, [], "slow down") == STRATEGY_RESIDENTIAL
+    assert strategy_of(403, [("cf-mitigated", "challenge")], "<title>Just a moment...</title>") == STRATEGY_JS
+    assert strategy_of(403, [], "<script src=\"https://js.hcaptcha.com/1/api.js\"></script><p>Verify you are human</p>") == STRATEGY_BLOCKED
+}
+
+test "a strict antibot that let one page through still needs a residential ip" {
+    let r = scan(input_for(200, [("x-datadome", "protected")], "<p>${std.text.repeat("Catalogue. ", 80)}</p>"))
+    let .Some(v) = r.verdict else { fail std.NotFound {} }
+    assert v.strategy == STRATEGY_RESIDENTIAL && v.reasons[0].starts_with("DataDome checks every client")
+}
+
+test "strategy labels" {
+    assert strategy_label(STRATEGY_STATIC) == "static fetch OK" && strategy_label(STRATEGY_JS) == "needs JS rendering"
+    assert strategy_label(STRATEGY_RESIDENTIAL) == "needs residential IP" && strategy_label(STRATEGY_BLOCKED) == "blocked, don't bother"
+}
