@@ -1,8 +1,80 @@
 # scrapalyser
 
-CLI tool to scan web pages and report what a scraper would encounter: antibot protection,
-blocking, technology, JavaScript, API endpoints, embedded data, robots.txt, sitemaps, rate
-limits and login walls.
+Can I scrape this page, and how? scrapalyser fetches a page the way a browser would (no
+JavaScript), looks at what came back, and answers in one line, with the facts behind it:
+blocking, antibot protection and CDN, technology, JavaScript, API endpoints, embedded data,
+robots.txt, sitemaps, rate limits, login walls, redirects and timing. One native binary, written
+in [Blood](https://github.com/anomalyco/blood), with an MCP server mode for agents.
+
+## What it tells you
+
+A Next.js page whose data ships in the HTML, so a plain fetch is enough:
+
+```text
+$ scrapalyser https://shop.example/old
+URL: https://shop.example/old
+Final URL: https://shop.example/ (1 redirect: 301 https://shop.example/old)
+Response time: 3 ms (first byte 0 ms)
+Status: 200
+Strategy: static fetch OK (the page is drawn by JavaScript, but its data is embedded (JSON-LD (schema.org), Next.js (__NEXT_DATA__)); the site sends rate limit headers (limit 60))
+Blocked: no
+Antibot: none (all: )
+CDN: none
+Technology: Next.js
+JS required: true
+API endpoints: https://api.shop.test/v1/items
+Embedded data: JSON-LD (schema.org), Next.js (__NEXT_DATA__)
+robots.txt: allowed (crawl-delay: 2.0)
+Sitemap: https://shop.example/sitemap-products.xml (1 valid, 2 declared in robots)
+Rate limit: detected (limit: 60, remaining: none, reset: none, retry-after: none, policy: none)
+Login wall: none (login available: true)
+Proxy: none
+```
+
+A page that a Cloudflare firewall rule refuses:
+
+```text
+$ scrapalyser https://shop.example/blocked
+URL: https://shop.example/blocked
+Final URL: https://shop.example/blocked (no redirects)
+Response time: 1 ms (first byte 1 ms)
+Status: 403
+Strategy: needs residential IP (a firewall rule refuses this request by Cloudflare: a residential IP may pass)
+Blocked: yes (firewall_rule, code 1020, cf-ray 8abc-SJC)
+Antibot: Cloudflare (all: Cloudflare)
+CDN: Cloudflare
+...
+```
+
+A site that is only behind Cloudflare's CDN, with nothing challenging the request, reads
+`Antibot: none` and `CDN: Cloudflare`. With `--json`, the same report is one object, and
+`verdict.strategy` is `static_fetch`, `js_rendering`, `residential_ip` or `blocked`:
+
+```json
+{
+  "url": "https://example.test/",
+  "status": 200,
+  "blocked": false,
+  "antibot": { "detected": false, "name": null, "all": [] },
+  "cdn": ["Cloudflare"],
+  "verdict": { "strategy": "static_fetch", "reasons": ["plain HTML with no protection in the way"] }
+}
+```
+
+These outputs come from the local test site in `apps/scrapalyser/testdata`, with its address
+replaced by `shop.example`.
+
+## Install
+
+Each tagged release has a Linux x86-64 binary and the Chrome helper for `fetch --browser`:
+
+```bash
+tar -xzf scrapalyser-v0.1.0-linux-x64.tar.gz
+sudo install scrapalyser /usr/local/bin/
+sudo install -m 644 scrapalyser-browser.py /usr/local/bin/   # only for fetch --browser
+```
+
+Elsewhere, build it from source (below).
 
 ## Prerequisites
 
@@ -156,3 +228,10 @@ blood lint --dead --entry scrapapp.main pkg/scrapalyser apps/scrapalyser
 blood test pkg/scrapalyser pkg/suffix pkg/dump apps/scrapalyser
 sh apps/scrapalyser/testdata/integration.sh
 ```
+
+## License
+
+MIT (see `LICENSE`). The detection rules come from the MIT-licensed Python
+[scrapalyser](https://github.com/codesme34/scrapalyser); the code vendored from
+[Vein](https://github.com/ferdiunal/vein) stays under the Apache License 2.0 (`LICENSE-vein`,
+`NOTICE-vein`).

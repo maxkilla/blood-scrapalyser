@@ -1,14 +1,16 @@
 name: Release
 
+# On a version tag (v0.1.0...), build and test as CI does, then make a draft GitHub release
+# with the Linux binary and the Chrome helper. Publishing the draft stays a person's choice.
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  linux:
+  release:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -16,84 +18,35 @@ jobs:
       - name: Install Blood (version pinned in workspace.blood)
         run: |
           ver=$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)
-          echo "Blood $ver"
           curl -fsSL --retry 5 --retry-all-errors -o /tmp/install.sh "https://raw.githubusercontent.com/anomalyco/blood/v$ver/tools/install/install.sh"
           sh /tmp/install.sh --version "$ver"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - run: blood --version
+      - name: The tag matches the version the binary prints
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          have=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' apps/scrapalyser/options.blood)
+          [ "$want" = "$have" ] || { echo "tag $GITHUB_REF_NAME but VERSION is $have"; exit 1; }
+
       - run: blood check
-      - run: blood lint pkg/scrapalyser pkg/suffix pkg/dump apps/scrapalyser
-      - run: blood test pkg/scrapalyser pkg/suffix pkg/dump apps/scrapalyser
+      - run: blood test pkg/scrapalyser pkg/suffix pkg/dump pkg/mcp apps/scrapalyser
       - run: blood build scrapapp.main -o /tmp/scrapalyser
       - name: Integration test against a local site
         run: sh apps/scrapalyser/testdata/integration.sh
         env:
           SCRAPALYSER_BIN: /tmp/scrapalyser
-      - name: Name the binary
+
+      - name: Package
         run: |
-          cp /tmp/scrapalyser /tmp/scrapalyser-linux-x64
-          chmod +x /tmp/scrapalyser-linux-x64
-      - uses: actions/upload-artifact@v5
-        with:
-          name: scrapalyser-linux-x64
-          path: /tmp/scrapalyser-linux-x64
-          if-no-files-found: error
+          dir=$(mktemp -d)
+          cp /tmp/scrapalyser apps/scrapalyser/scrapalyser-browser.py README.md CHANGELOG.md LICENSE LICENSE-vein NOTICE-vein "$dir"/
+          tar -C "$dir" -czf "/tmp/scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz" .
+          (cd /tmp && sha256sum "scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz" > "scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz.sha256")
 
-  macos:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Install OpenSSL
-        run: |
-          brew install openssl
-          brew link --force openssl 2>/dev/null || true
-          ls -l /opt/homebrew/include/openssl/ssl.h /opt/homebrew/lib/libssl.dylib
-
-      - name: Install Blood (version pinned in workspace.blood)
-        run: |
-          ver=$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)
-          echo "Blood $ver"
-          curl -fsSL --retry 5 --retry-all-errors -o /tmp/install.sh "https://raw.githubusercontent.com/anomalyco/blood/v$ver/tools/install/install.sh"
-          sh /tmp/install.sh --version "$ver"
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-
-      - run: blood --version
-      - run: blood check
-      - run: blood lint pkg/scrapalyser pkg/suffix pkg/dump apps/scrapalyser
-      - run: blood test pkg/scrapalyser pkg/suffix pkg/dump apps/scrapalyser
-      - run: blood build scrapapp.main -o /tmp/scrapalyser
-      - name: Integration test against a local site
-        run: sh apps/scrapalyser/testdata/integration.sh
-        env:
-          SCRAPALYSER_BIN: /tmp/scrapalyser
-      - name: Name the binary
-        run: |
-          cp /tmp/scrapalyser /tmp/scrapalyser-macos-arm64
-          chmod +x /tmp/scrapalyser-macos-arm64
-      - uses: actions/upload-artifact@v5
-        with:
-          name: scrapalyser-macos-arm64
-          path: /tmp/scrapalyser-macos-arm64
-          if-no-files-found: error
-
-  publish:
-    needs: [linux, macos]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v5
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Publish the GitHub Release
+      - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -l dist
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          notes=$(awk -v v="## $GITHUB_REF_NAME" '$0==v{p=1;next} /^## /{p=0} p' CHANGELOG.md)
+          gh release create "$GITHUB_REF_NAME" --draft --title "scrapalyser $GITHUB_REF_NAME" --notes "$notes" \
+            "/tmp/scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz" "/tmp/scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz.sha256"
