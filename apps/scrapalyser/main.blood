@@ -31,7 +31,11 @@ pub fn main() -> u8 {
 /// A scan, or fetch's one page.
 priv fn start(o: Options) -> u8
     needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks } {
-    if o.mode is .Fetch { fetch_dump(o) } else { run(o) }
+    match o.mode {
+        .Fetch => fetch_dump(o)
+        .Mcp => serve_mcp(o)
+        _ => run(o)
+    }
 }
 
 priv fn print(text: str) -> u8 needs { std.sys.Stdio } {

@@ -24,46 +24,73 @@ priv fn deliver(text: str, o: Options) -> u8 needs { std.sys.Stdio, std.sys.Fs }
     }
 }
 
-/// fetch: the page with scrapalyser's own client (browser headers, cookies, redirects, the private
-/// network guard and the proxy), printed as asked.
-pub fn fetch_dump(o: Options) -> u8
-    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
+/// One fetched page rendered as asked, or why it could not be.
+pub enum Rendered {
+    Page { text: str, warning: Option<str> }
+    Failed(str)
+}
+
+/// Fetches `url` with an open client and renders it as `o` asks. JSON and Markdown fail on an
+/// antibot page or an HTTP error; the other formats render it with a warning.
+pub fn fetch_rendered(client: wire.Client, o: Options, url: str) -> Rendered
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.Random } {
+    let deadline = std.sys.Clock.now() + (o.timeout_s * 1_000_000_000.0).to_u64()
+    let made = try net.CookieJar.new()
+    let .Ok(jar) = made else { return .Failed("cannot make a cookie jar") }
+    let got = try fetch_page(client, deadline, o, url, mut jar)
+    let page = match got {
+        .Ok(f) => f
+        .Err(e) => return .Failed(e.message.clone())
+    }
+    let strict = dump.reads_page(o.dump)
+    let warning: Option<str> = .None
+    let blocked = scrapalyser.is_blocked(page.status, page.headers, page.tree, page.html)
+    if blocked {
+        let why = scrapalyser.diagnose(page.status, page.headers, page.tree, page.html).reason
+        if strict { return .Failed("the page is blocked by antibot ($why)") }
+        warning = .Some("the page is blocked by antibot ($why)")
+    }
+    if page.status >= 400 {
+        if strict && !blocked { return .Failed("the server answered ${page.status}") }
+        if !strict && warning.is_none() { warning = .Some("the server answered ${page.status}") }
+    }
+    let rendered = if dump.is_html(page.content_type) {
+        try dump.render_tree(page.tree, page.final_url, dump_options(o))
+    } else {
+        try dump.render_page(page.body.view_of(), page.content_type, page.final_url, dump_options(o))
+    }
+    match rendered {
+        .Err(e) => .Failed(e.message.clone())
+        .Ok(text) => .Page { text: text.clone(), warning }
+    }
+}
+
+/// Opens a client with the proxy `o` names, or gives why it could not.
+pub fn open_client(o: Options) -> Result<wire.Client, str> needs { wire.Services, std.sys.TlsRoots } {
     let proxy: Option<wire.Proxy> = match o.proxy {
         .Some(text) => match try wire.Proxy.parse(text) { .Ok(p) => .Some(p.clone()), .Err(_) => .None }
         .None => .None
     }
-    let opened = try wire.Client.open(wire.Config { proxy })
-    match move opened {
-        .Err(e) => return page_failure(e.message, o)
+    match move try wire.Client.open(wire.Config { proxy }) {
+        .Ok(client) => .Ok(client)
+        .Err(e) => .Err(e.message.clone())
+    }
+}
+
+/// fetch: the page with scrapalyser's own client (browser headers, cookies, redirects, the private
+/// network guard and the proxy), printed as asked.
+pub fn fetch_dump(o: Options) -> u8
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
+    match move open_client(o) {
+        .Err(message) => page_failure(message, o)
         .Ok(client) => {
             defer wire.Client.close(move client)
-            let deadline = std.sys.Clock.now() + (o.timeout_s * 1_000_000_000.0).to_u64()
-            let made = try net.CookieJar.new()
-            let .Ok(jar) = made else { return page_failure("cannot make a cookie jar", o) }
-            let got = try fetch_page(client, deadline, o, o.urls[0], mut jar)
-            let page = match got {
-                .Ok(f) => f
-                .Err(e) => return page_failure(e.message, o)
-            }
-            let strict = dump.reads_page(o.dump)
-            let blocked = scrapalyser.is_blocked(page.status, page.headers, page.tree, page.html)
-            if blocked {
-                let why = scrapalyser.diagnose(page.status, page.headers, page.tree, page.html).reason
-                if strict { return page_failure("the page is blocked by antibot ($why)", o) }
-                std.sys.Stdio.eprintln("scrapalyser: the page is blocked by antibot ($why)")
-            }
-            if page.status >= 400 {
-                if strict && !blocked { return page_failure("the server answered ${page.status}", o) }
-                if !strict { std.sys.Stdio.eprintln("scrapalyser: the server answered ${page.status}") }
-            }
-            let rendered = if dump.is_html(page.content_type) {
-                try dump.render_tree(page.tree, page.final_url, dump_options(o))
-            } else {
-                try dump.render_page(page.body.view_of(), page.content_type, page.final_url, dump_options(o))
-            }
-            match rendered {
-                .Err(e) => page_failure(e.message, o)
-                .Ok(text) => deliver(text, o)
+            match fetch_rendered(client, o, o.urls[0]) {
+                .Failed(message) => page_failure(message, o)
+                .Page { text, warning } => {
+                    if warning is .Some(w) { std.sys.Stdio.eprintln("scrapalyser: ${hide_password(w, o.proxy)}") }
+                    deliver(text, o)
+                }
             }
         }
     }

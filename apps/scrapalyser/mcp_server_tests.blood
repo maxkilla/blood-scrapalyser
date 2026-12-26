@@ -1,0 +1,29 @@
+namespace scrapapp
+
+test "mcp takes server options and no url" {
+    let o = run_of(["mcp", "--proxy", "proxy.test:3128", "--timeout", "10", "--allow-private-network", "--user-agent", "X"])?
+    assert o.mode is .Mcp && o.urls.is_empty() && o.proxy is .Some("proxy.test:3128") && o.timeout_s == 10.0 && o.allow_private && o.user_agent == "X"
+    assert run_of(["mcp"])?.mode is .Mcp
+    assert refused(["mcp", "https://a.test"])
+    assert refused(["mcp", "--json"])
+    assert refused(["mcp", "--search", "pads"])
+    assert refused(["mcp", "--dump", "text"])
+}
+
+test "long text is cut at a character count and says so" {
+    assert cut_text("hello", 10) == "hello"
+    assert cut_text("hello", 0) == "hello"
+    assert cut_text("héllo wörld", 5) == "héllo\n[cut at 5 characters: ask again with a larger max_chars]"
+}
+
+test "every tool has a name, a description and a schema that is one JSON object" {
+    let names: Vec<str> = []
+    for t in mcp_tools() {
+        names.push(t.name.clone())
+        assert !t.description.is_empty() && t.read_only
+        let c = std.json.Cursor.new(t.schema)
+        assert (try c.opt_field("properties")) is .Ok(.Some(_))
+        assert !t.schema.contains("\n")
+    }
+    assert names == ["scan", "search", "fetch"]
+}

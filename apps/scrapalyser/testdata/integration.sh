@@ -100,6 +100,34 @@ echo "$out" | grep -qx "  1. brake pads front - $base/p/1" || fail "search text 
 out=$("$bin" "$base/" --allow-private-network --json)
 echo "$out" | python3 -c "import json,sys; assert json.load(sys.stdin)['search'] is None" || fail "search null without --search"
 
+# mcp: the same scan, search and fetch as tools over standard input and output.
+mcp_run() { printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"it","version":"1"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"scan\",\"arguments\":{\"url\":\"$base/cdn\"}}}" \
+  "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"url\":\"$base/shop\",\"query\":\"brake pads\"}}}" \
+  "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"fetch\",\"arguments\":{\"url\":\"$base/cdn\",\"format\":\"text\"}}}" \
+  '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"scan","arguments":{}}}' \
+  | "$bin" mcp "$@"; }
+out=$(mcp_run --allow-private-network)
+printf '%s\n' "$out" | python3 -c "
+import json,sys
+m={x['id']:x for x in map(json.loads, sys.stdin.read().splitlines())}
+assert m[1]['result']['serverInfo']['name']=='scrapalyser', m[1]
+assert [t['name'] for t in m[2]['result']['tools']]==['scan','search','fetch'], m[2]
+r=json.loads(m[3]['result']['content'][0]['text']); assert r['verdict']['strategy']=='static_fetch' and r['cdn']==['Cloudflare'] and not r['antibot']['detected'], r
+s=json.loads(m[4]['result']['content'][0]['text']); assert s['search']['outcome']=='ok' and len(s['search']['results'])==2, s
+assert 'Example Domain' in m[5]['result']['content'][0]['text'], m[5]
+assert m[6]['result']['isError'] and 'url is missing' in m[6]['result']['content'][0]['text'], m[6]
+" || fail "mcp tools: $out"
+out=$(mcp_run)
+printf '%s\n' "$out" | python3 -c "
+import json,sys
+m={x['id']:x for x in map(json.loads, sys.stdin.read().splitlines())}
+assert m[3]['result']['isError'] and 'private' in m[3]['result']['content'][0]['text'], m[3]
+" || fail "mcp keeps the private network guard: $out"
+
 # fetch and parse: one page as html, text, links, JSON or Markdown.
 out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --dump links --select main)
 [ "$out" = "$(printf '%s\n' "$base/p/1" "$base/p/2" "$base/find?q=x&page=2")" ] || fail "fetch links: $out"
