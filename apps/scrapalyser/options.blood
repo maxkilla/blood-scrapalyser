@@ -1,0 +1,142 @@
+/// Command-line options and proxy settings.
+namespace scrapapp
+
+pub const VERSION: str = "0.1.0"
+
+pub const USAGE: str = """
+Usage: scrapalyser <url> [url...] [options]
+
+Scan web pages and report what a scraper would run into: antibot protection,
+blocking, technology, JavaScript, API endpoints, embedded data, robots.txt,
+sitemaps, rate limits and login walls.
+
+Options:
+  --json                    print JSON instead of the text report
+  --proxy URL               send requests through a proxy (default: $$SCRAPALYSER_PROXY)
+  --timeout SEC             time limit for each URL, page and side requests (default: 30)
+  --workers N               URLs scanned at the same time (default: 4)
+  --save PATH               write the report of a single URL to PATH
+  --save-dir DIR            write one report per URL into DIR
+  --user-agent TEXT         User-Agent header (default: a Chrome-like one)
+  --allow-private-network   allow private and loopback addresses
+  --version                 print the version
+  --help                    print this help
+"""
+
+pub struct Options {
+    pub urls: Vec<str> = []
+    pub json: bool = false
+    /// The setting as given, which may hold a password.
+    pub proxy: Option<str> = .None
+    pub timeout_s: f64 = 30.0
+    pub workers: u64 = 4
+    pub save: Option<str> = .None
+    pub save_dir: Option<str> = .None
+    pub user_agent: str = ""
+    pub allow_private: bool = false
+}
+
+pub enum Command {
+    Help
+    Version
+    Run(Options)
+}
+
+/// A command line that cannot run. The message never repeats a proxy setting.
+pub struct UsageError { pub message: str }
+
+priv fn usage(message: str) -> UsageError { UsageError { message: message.clone() } }
+
+/// Options that take a value.
+priv fn takes_value(flag: str) -> bool {
+    flag == "--proxy" || flag == "--timeout" || flag == "--workers" || flag == "--save" || flag == "--save-dir" || flag == "--user-agent"
+}
+
+/// Reads the arguments after the program's name. `env_proxy` is `$SCRAPALYSER_PROXY`, used without `--proxy`.
+pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Command fails { UsageError } {
+    let o = Options { user_agent: default_agent.clone() }
+    let i: u64 = 0
+    let only_urls = false
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if only_urls || !arg.starts_with("--") || arg == "-" {
+            o.urls.push(arg)
+            continue
+        }
+        if arg == "--" {
+            only_urls = true
+            continue
+        }
+        let flag = arg.clone()
+        let value: Option<str> = .None
+        if (try arg.find("=")) is .Ok(eq) {
+            flag = arg[..eq].clone()
+            value = .Some(arg[eq + 1..].clone())
+        }
+        if takes_value(flag) && value.is_none() {
+            if i >= args.len() { fail usage("$flag needs a value") }
+            value = .Some(args[i].clone())
+            i += 1
+        }
+        if !takes_value(flag) && value.is_some() { fail usage("$flag takes no value") }
+        let v = value ?? ""
+        match flag {
+            "--help" => return .Help
+            "--version" => return .Version
+            "--json" => o.json = true
+            "--allow-private-network" => o.allow_private = true
+            "--proxy" => o.proxy = .Some(v)
+            "--save" => o.save = .Some(v)
+            "--save-dir" => o.save_dir = .Some(v)
+            "--user-agent" => o.user_agent = v
+            "--timeout" => {
+                let t = std.num.parse_f64(v.trim()) catch { std.Malformed { .. } => fail usage("--timeout must be a number of seconds") }
+                if !(t > 0.0) || t > 86_400.0 { fail usage("--timeout must be more than 0 and at most 86400") }
+                o.timeout_s = t
+            }
+            "--workers" => {
+                let n = std.num.parse_u64(v.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => fail usage("--workers must be a whole number") }
+                if n < 1 || n > 256 { fail usage("--workers must be between 1 and 256") }
+                o.workers = n
+            }
+            _ => fail usage("unknown option $flag")
+        }
+    }
+    if o.urls.is_empty() { fail usage("give at least one URL") }
+    if o.save.is_some() && o.save_dir.is_some() { fail usage("--save and --save-dir cannot be used together") }
+    if o.save.is_some() && o.urls.len() > 1 { fail usage("--save takes a single URL; use --save-dir for several") }
+    if o.save_dir.is_some() && o.urls.len() == 1 { fail usage("--save-dir takes several URLs; use --save for one") }
+    if o.proxy.is_none() {
+        if env_proxy is .Some(p) && !p.trim().is_empty() { o.proxy = .Some(p.clone()) }
+    }
+    if o.proxy is .Some(p) {
+        if (try wire.Proxy.parse(p)) is .Err(e) { fail usage("invalid proxy: ${e.reason}") }
+    }
+    .Run(o)
+}
+
+/// The proxy server without its login, as `http://host:port`. A setting that does not parse shows nothing.
+pub fn proxy_server(setting: str) -> str {
+    let p = wire.Proxy.parse(setting) catch { wire.InvalidProxy { .. } => return "" }
+    let scheme = match p.scheme {
+        .Http => "http"
+        .Https => "https"
+        .Socks4 => "socks4"
+        .Socks4a => "socks4a"
+        .Socks5 => "socks5"
+        .Socks5h => "socks5h"
+    }
+    let host = if p.host.contains(":") { "[${p.host}]" } else { p.host.clone() }
+    "$scheme://$host:${p.port}"
+}
+
+/// Replaces the password of a proxy setting wherever it appears in `text`.
+pub fn hide_password(text: str, proxy: Option<str>) -> str {
+    let .Some(setting) = proxy else { return text.clone() }
+    let .Ok(u) = try std.url.parse(if setting.contains("://") { setting.clone() } else { "http://$setting" }) else { return text.clone() }
+    let out = text.clone()
+    let password = u.password().to_owned()
+    if !password.is_empty() { out = out.replace(password, "***") }
+    out
+}

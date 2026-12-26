@@ -1,37 +1,32 @@
+/// Every detector over one fetched page, assembled into a report.
 namespace scrapalyser
 
-priv const CHALLENGE_MARKERS: [str] = ["window._cf_chl_opt", "cf-browser-verification", "x-kpsdk-im", "just a moment", "checking your browser"]
-priv const CAPTCHA_MARKERS: [str] = ["challenges.cloudflare.com/turnstile", "_pxcaptcha", "px-captcha", "datadome.co/captcha", "geo.captcha-delivery.com", "google.com/recaptcha", "hcaptcha.com"]
-priv const WEAK_MARKERS: [str] = ["just a moment", "checking your browser", "attention required", "access denied", "bot verification", "security check"]
-
+/// The report for a fetched page. A blocked page keeps only the blocking, antibot and rate limit
+/// parts; the parts that depend on the page are null.
 pub fn scan(input: ScanInput) -> Report {
-    let html_lower = input.html.lower()
-    let blocked = input.status == 403 || input.status == 429
-    if !blocked {
-        for m in CHALLENGE_MARKERS {
-            if html_lower.contains(m) { blocked = true }
+    let blocked = is_blocked(input.status, input.headers, input.tree, input.html)
+    let antibot = detect_antibot(input.headers, input.cookies, input.tree)
+    let rate_limit = detect_rate_limit(input.headers)
+    if blocked {
+        return Report {
+            url: input.url.clone(), scanned_at: input.scanned_at.clone(), status: input.status, blocked: true
+            blocking: .Some(diagnose(input.status, input.headers, input.tree, input.html))
+            antibot, technology: .None, js_required: .None, api: .None, embedded_data: .None
+            robots_txt: .None, sitemap: .None, rate_limit, login_wall: .None, proxy: .None
         }
-        for m in CAPTCHA_MARKERS {
-            if std.text.contains(html_lower, m) { blocked = true }
-        }
-        if input.status == 429 { blocked = true }
-        if weak_marker_in(html_lower) { blocked = true }
     }
     Report {
-        url: input.url.clone(), scanned_at: input.scanned_at.clone(), status: input.status,
-        blocked: blocked,
+        url: input.url.clone(), scanned_at: input.scanned_at.clone(), status: input.status, blocked: false
+        blocking: .None
+        antibot
+        technology: .Some(detect_technology(input.final_url, input.headers, input.tree, input.html))
+        js_required: .Some(detect_js_required(input.tree))
+        api: .Some(detect_api(input.headers, input.tree))
+        embedded_data: .Some(detect_embedded_data(input.tree))
+        robots_txt: .Some(evaluate_robots(input.robots, input.final_url))
+        sitemap: .Some(evaluate_sitemap(input.sitemap_candidates, input.sitemaps, input.sitemap_declared_count))
+        rate_limit
+        login_wall: .Some(detect_login_wall(input.status, input.url, input.final_url, input.tree))
+        proxy: .None
     }
-}
-
-fn akamai_ref(html_lower: str) -> bool {
-    // Check for Akamai reference pattern - since HTML is already lowercased,
-    // just check for the keywords
-    html_lower.contains("reference") && html_lower.contains("error")
-}
-
-fn weak_marker_in(html_lower: str) -> bool {
-    for m in WEAK_MARKERS {
-        if html_lower.contains(m) { return true }
-    }
-    return false
 }

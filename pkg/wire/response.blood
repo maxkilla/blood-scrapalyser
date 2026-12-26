@@ -1,0 +1,82 @@
+/// A response whose body is still coming.
+namespace wire
+
+/// Close it, whether you read the body or not.
+pub linear struct Response {
+    pub status: u16
+    /// As the server sent them, so `Content-Encoding` is still there although the body is decoded.
+    pub headers: Headers
+    /// How many times the request was tried.
+    pub tries: u32
+    priv source: Source
+    priv layers: Vec<Decoder>
+    priv waiter: Waiter
+    /// How long it was decoding after the deadline, in nanoseconds.
+    priv late: u64
+    /// Where the connection goes afterwards.
+    priv home: Client
+}
+
+/// What arrived before the deadline is still decoded after it, for this many nanoseconds at the most. A small
+/// body can hold work for minutes.
+priv const LATE_DECODING: u64 = 250_000_000
+
+/// Decodes the next part of the body onto the end of `out`, and returns how many bytes that was. 0 is the end.
+///
+/// After a timeout, a cancellation or any other failure it first gives everything that arrived before, and
+/// fails when that is used up. So `out` always holds as much of the body as there was. Only a body that takes
+/// unusually long to decompress may lose its end.
+pub fn Response.read(mut r: Response, mut out: Vec<u8>) -> u64 needs { Services } fails { Error } {
+    let start = out.len()
+    loop {
+        match try decode_in_time(mut r, mut out) {
+            .Ok(.More) => if out.len() > start { return out.len() - start }
+            .Ok(.Done) => return 0
+            .Ok(.Hungry) => {
+                let piece: Vec<u8> = []
+                let more = try next_piece_of(mut r.source, mut piece, mut r.waiter)
+                feed_layers(mut r.layers, piece)
+                match more {
+                    .Ok(true) => {}
+                    .Ok(false) => end_layers(mut r.layers, .None)
+                    .Err(e) => end_layers(mut r.layers, .Some(e.clone()))
+                }
+            }
+            .Err(e) => fail with_tries(e, r.tries)
+        }
+    }
+}
+
+priv fn decode_in_time(mut r: Response, mut out: Vec<u8>) -> Decoded needs { Services } fails { Error } {
+    let .Err(why) = try check_time(r.waiter) else { return decode_some(mut r.layers, mut out)? }
+    if r.late >= LATE_DECODING { fail why.clone() }
+    let start = std.sys.Clock.now()
+    let result = try decode_some(mut r.layers, mut out)
+    r.late += std.sys.Clock.now() - start
+    match result { .Ok(d) => d, .Err(e) => fail e.clone() }
+}
+
+/// Reads to the end, onto the end of `out`. On failure `out` holds what came before it.
+pub fn Response.read_all(mut r: Response, mut out: Vec<u8>) needs { Services } fails { Error } {
+    while Response.read(mut r, mut out)? > 0 {}
+}
+
+/// Ends the response. If its body is complete, the connection can serve another request.
+pub fn Response.close(move r: Response) needs { Services } {
+    let Response { source, waiter, home, .. } = r
+    finish(home, move source, mut waiter)
+    close_waiter(move waiter)
+    Client.close(move home)
+}
+
+/// The next piece of the body, as it came. False at the end.
+priv fn next_piece_of(mut source: Source, mut into: Vec<u8>, mut w: Waiter) -> bool needs { Services } fails { Error } {
+    for x in source.http2.view_linear() { return next_data(x, mut into, mut w)? }
+    // An element that has to be closed cannot be changed in its place.
+    let .Ok(x) = move try source.http1.pop_linear() else { return false }
+    let more = try next_body(mut x, mut into, mut w)
+    source.http1.push_linear(move x)
+    more?
+}
+
+priv fn with_tries(e: Error, tries: u32) -> Error { Error { tries, ..e.clone() } }

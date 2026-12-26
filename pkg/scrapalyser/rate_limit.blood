@@ -1,0 +1,38 @@
+/// Rate limit hints sent by the server. Ported from upstream `modules/rate_limit.py`.
+namespace scrapalyser
+
+/// Header name and the field it fills, in upstream order.
+priv fn rate_limit_headers() -> Vec<(str, str)> {
+    [
+        ("retry-after", "retry_after"),
+        ("x-ratelimit-limit", "limit"),
+        ("x-ratelimit-remaining", "remaining"),
+        ("x-ratelimit-reset", "reset"),
+        ("ratelimit-limit", "limit"),
+        ("ratelimit-remaining", "remaining"),
+        ("ratelimit-reset", "reset"),
+        ("ratelimit-policy", "policy"),
+        ("ratelimit", "policy"),
+        ("x-rate-limit-limit", "limit"),
+        ("x-rate-limit-remaining", "remaining"),
+        ("x-rate-limit-reset", "reset"),
+    ]
+}
+
+/// Always an object: `detected` is false when no recognized header is present.
+pub fn detect_rate_limit(headers: Vec<(str, str)>) -> RateLimitInfo {
+    let r = RateLimitInfo { detected: false, limit: .None, remaining: .None, reset: .None, retry_after: .None, policy: .None, headers: [] }
+    for pair in rate_limit_headers() {
+        let .Some(value) = first_value(headers, pair.0) else { continue }
+        r.detected = true
+        r.headers.push(HeaderEntry { name: pair.0.clone(), value: value.clone() })
+        match pair.1 {
+            "retry_after" => { if r.retry_after.is_none() { r.retry_after = .Some(value) } }
+            "limit" => { if r.limit.is_none() { r.limit = .Some(value) } }
+            "remaining" => { if r.remaining.is_none() { r.remaining = .Some(value) } }
+            "reset" => { if r.reset.is_none() { r.reset = .Some(value) } }
+            _ => { if r.policy.is_none() { r.policy = .Some(value) } }
+        }
+    }
+    r
+}

@@ -1,3 +1,4 @@
+/// Which addresses an outbound request may never reach.
 Package {
     name: "ssrf"
     caps: [.Env]

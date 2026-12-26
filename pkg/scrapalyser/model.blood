@@ -1,3 +1,4 @@
+/// The report, its parts, and what the CLI hands the detectors.
 namespace scrapalyser
 
 pub const BLOCKED: str = "blocked by antibot"
@@ -26,7 +27,15 @@ pub struct AntibotInfo { pub detected: bool, pub name: Option<str>, pub all: Vec
 pub struct BlockingInfo { pub reason: str, pub code: Option<str>, pub ray_id: Option<str> }
 
 @derive(std.Json)
-pub struct RateLimitInfo { pub detected: bool, pub limit: Option<str>, pub remaining: Option<str>, pub reset: Option<str>, pub retry_after: Option<str>, pub policy: Option<str>, pub headers: Vec<HeaderEntry> }
+pub struct RateLimitInfo {
+    pub detected: bool
+    pub limit: Option<str>
+    pub remaining: Option<str>
+    pub reset: Option<str>
+    pub retry_after: Option<str>
+    pub policy: Option<str>
+    pub headers: Vec<HeaderEntry>
+}
 
 @derive(std.Json)
 pub struct LoginWallInfo { pub detected: bool, @std.Json(rename: "type") pub kind: Option<str>, pub login_available: bool }
@@ -39,20 +48,67 @@ pub struct SitemapInfo { pub found: bool, pub url: Option<str>, pub urls: Vec<st
 
 @derive(std.Json)
 pub struct Report {
-    pub url: str, pub scanned_at: str, pub status: u16, pub blocked: bool
-    pub blocking: Option<BlockingInfo>, pub antibot: AntibotInfo
-    pub technology: Option<str>, pub js_required: Option<bool>
-    pub api: Option<ApiInfo>, pub embedded_data: Option<EmbeddedDataInfo>
-    pub robots_txt: Option<RobotsInfo>, pub sitemap: Option<SitemapInfo>
-    pub rate_limit: RateLimitInfo, pub login_wall: Option<LoginWallInfo>, pub proxy: Option<str>
+    pub url: str
+    pub scanned_at: str
+    pub status: u16
+    pub blocked: bool
+    pub blocking: Option<BlockingInfo>
+    pub antibot: AntibotInfo
+    pub technology: Option<str>
+    pub js_required: Option<bool>
+    pub api: Option<ApiInfo>
+    pub embedded_data: Option<EmbeddedDataInfo>
+    pub robots_txt: Option<RobotsInfo>
+    pub sitemap: Option<SitemapInfo>
+    pub rate_limit: RateLimitInfo
+    pub login_wall: Option<LoginWallInfo>
+    pub proxy: Option<str>
 }
 
-pub struct SidePage { pub url: str, pub status: u16, pub content_type: str, pub text: str, pub gzip_ok: bool }
-pub struct ScanInput { pub url: str, pub final_url: str, pub scanned_at: str, pub status: u16
-    pub headers: Vec<(str, str)>, pub cookies: Vec<(str, str)>, pub html: str
-    // tree field removed - will be added later
+/// One robots.txt or sitemap response. `status` is 0 for a fetch that failed.
+pub struct SidePage {
+    pub url: str
+    pub status: u16
+    /// Lowercased, "" when absent.
+    pub content_type: str
+    pub text: str
+    /// The CLI decompressed raw gzip bytes into `text`.
+    pub gzip_ok: bool
+}
+
+/// Everything the detectors read, fetched and parsed by the CLI.
+pub struct ScanInput {
+    /// The requested URL, which the report shows.
+    pub url: str
+    /// The URL after redirects.
+    pub final_url: str
+    pub scanned_at: str
+    pub status: u16
+    /// Lowercased names, trimmed values, duplicates kept in order.
+    pub headers: Vec<(str, str)>
+    /// Lowercased names, duplicates kept in order.
+    pub cookies: Vec<(str, str)>
+    pub html: str
+    pub tree: dom.DomTree
     pub robots: Option<SidePage>
     pub sitemap_candidates: Vec<str>
+    /// One page per candidate, in the same order.
     pub sitemaps: Vec<SidePage>
     pub sitemap_declared_count: u64
+}
+
+/// The value of the first pair named `name`.
+pub fn first_value(pairs: Vec<(str, str)>, name: str) -> Option<str> {
+    for p in pairs {
+        if p.0 == name { return .Some(p.1.clone()) }
+    }
+    .None
+}
+
+/// Whether a pair is named `name`.
+pub fn has_name(pairs: Vec<(str, str)>, name: str) -> bool {
+    for p in pairs {
+        if p.0 == name { return true }
+    }
+    false
 }

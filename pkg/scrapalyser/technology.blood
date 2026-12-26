@@ -1,0 +1,111 @@
+/// Which framework or CMS built a page. Ported from upstream `modules/technology.py`.
+namespace scrapalyser
+
+priv struct MetaCheck { name: str, content: str }
+priv struct HeaderCheck { name: str, value: str }
+
+priv struct TechSignature {
+    name: str
+    meta: Vec<MetaCheck>
+    scripts: Vec<str>
+    /// Only the site's own files count: a page linking to WordPress sites is not WordPress.
+    own_assets: Vec<str>
+    headers: Vec<HeaderCheck>
+    html: Vec<str>
+}
+
+priv fn hdr(name: str, value: str) -> HeaderCheck { HeaderCheck { name: name.clone(), value: value.clone() } }
+priv fn generator(content: str) -> MetaCheck { MetaCheck { name: "generator", content: content.clone() } }
+
+priv fn tech(name: str, move meta: Vec<MetaCheck>, move scripts: Vec<str>, move own_assets: Vec<str>, move headers: Vec<HeaderCheck>, move markers: Vec<str>) -> TechSignature {
+    TechSignature { name: name.clone(), meta, scripts, own_assets, headers, html: markers }
+}
+
+/// In upstream order: the first that matches wins.
+priv fn tech_signatures() -> Vec<TechSignature> {
+    [
+        tech("Next.js", [], ["/_next/"], [], [hdr("x-powered-by", "next.js")], ["__NEXT_DATA__"]),
+        tech("Nuxt", [], ["/_nuxt/"], [], [], ["__nuxt", "__NUXT__"]),
+        tech("React", [], ["react.development.js", "react.production.min.js"], [], [], ["data-reactroot", "data-reactid"]),
+        tech("Vue", [], ["vue.js", "vue.min.js", "vue.runtime"], [], [], ["data-v-", "__vue__"]),
+        tech("Angular", [], ["angular.js", "angular.min.js"], [], [], ["ng-version", "ng-app", "_nghost"]),
+        tech("Svelte", [], ["svelte/"], [], [], ["svelte-"]),
+        tech("WordPress", [generator("wordpress")], [], ["/wp-content/", "/wp-includes/"], [hdr("x-pingback", "")], []),
+        tech("Shopify", [], ["cdn.shopify.com"], [], [hdr("x-shopid", "")], ["Shopify.theme"]),
+        tech("Drupal", [generator("drupal")], ["/sites/default/files/"], [], [hdr("x-drupal-cache", "")], []),
+        tech("Joomla", [generator("joomla")], ["/media/jui/"], [], [], []),
+        tech("Wix", [], ["static.parastorage.com"], [], [hdr("x-wix-request-id", "")], ["wixSite"]),
+        tech("Webflow", [generator("webflow")], ["assets.website-files.com"], [], [hdr("x-powered-by", "webflow")], []),
+    ]
+}
+
+pub const STATIC_HTML: str = "Static HTML"
+
+/// "www.example.co" and "cdn.example.co" are both "example.co".
+priv fn site_of(host: str) -> str {
+    let labels = std.text.ascii_lower_str(host).split(".")
+    if labels.len() <= 2 { return std.text.join(labels, ".") }
+    "${labels[labels.len() - 2]}.${labels[labels.len() - 1]}"
+}
+
+priv fn host_of(url: str) -> str {
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return "" }
+    u.host.clone()
+}
+
+/// The script and stylesheet URLs served by the site itself, joined and lowercased.
+priv fn own_assets(tree: dom.DomTree, page_url: str) -> str {
+    let site = site_of(host_of(page_url))
+    let urls: Vec<str> = []
+    let root = tree.document()
+    let cur: Option<dom.NodeId> = tree.next_in_subtree(root, root)
+    while cur is .Some(id) {
+        cur = tree.next_in_subtree(root, id)
+        let .Some(n) = tree.node(id) else { continue }
+        if !(n.is_html("script") || n.is_html("link")) { continue }
+        let src = attr_or_empty(tree, id, "src")
+        let reference = if src.is_empty() { attr_or_empty(tree, id, "href") } else { src }
+        if reference.is_empty() { continue }
+        let full = std.url.resolve(page_url, reference) catch { std.Malformed { .. } => continue }
+        if site_of(full.host) == site { urls.push(full.href()) }
+    }
+    std.text.ascii_lower_str(std.text.join(urls, " "))
+}
+
+priv fn meta_content(tree: dom.DomTree, name: str) -> Option<str> {
+    for m in elements(tree, "meta") {
+        if element_attr(tree, m, "name") is .Some(n) && n == name { return .Some(attr_or_empty(tree, m, "content")) }
+    }
+    .None
+}
+
+/// The framework or CMS name, or "Static HTML".
+pub fn detect_technology(final_url: str, headers: Vec<(str, str)>, tree: dom.DomTree, html: str) -> str {
+    let lower_headers: Vec<(str, str)> = [(h.0.clone(), std.text.ascii_lower_str(h.1)) for h in headers]
+    let html_lower = std.text.ascii_lower_str(html)
+    let srcs: Vec<str> = []
+    for s in elements(tree, "script") {
+        let src = attr_or_empty(tree, s, "src")
+        if !src.is_empty() { srcs.push(src) }
+    }
+    let scripts_src = std.text.ascii_lower_str(std.text.join(srcs, " "))
+    let assets = own_assets(tree, final_url)
+    for sig in tech_signatures() {
+        for m in sig.meta {
+            if meta_content(tree, m.name) is .Some(c) && std.text.ascii_lower_str(c).contains(m.content) { return sig.name.clone() }
+        }
+        for h in sig.headers {
+            if first_value(lower_headers, h.name) is .Some(v) && (h.value.is_empty() || v.contains(h.value)) { return sig.name.clone() }
+        }
+        for p in sig.scripts {
+            if scripts_src.contains(std.text.ascii_lower_str(p)) { return sig.name.clone() }
+        }
+        for p in sig.own_assets {
+            if assets.contains(p) { return sig.name.clone() }
+        }
+        for p in sig.html {
+            if html_lower.contains(std.text.ascii_lower_str(p)) { return sig.name.clone() }
+        }
+    }
+    STATIC_HTML
+}

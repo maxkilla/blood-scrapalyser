@@ -1,0 +1,22 @@
+/// Whether a page needs JavaScript to show its content. Ported from upstream `modules/js_check.py`.
+namespace scrapalyser
+
+/// Ids of the mount points SPA frameworks use.
+priv const JS_ROOT_IDS: [str; 6] = ["root", "app", "__next", "__nuxt", "nuxt", "svelte"]
+
+priv const MIN_CONTENT_LENGTH: u64 = 500
+
+/// No scripts: no. Little visible text with a SPA mount point or more than 3 scripts: yes.
+pub fn detect_js_required(tree: dom.DomTree) -> bool {
+    let script_count = elements(tree, "script").len()
+    if script_count == 0 { return false }
+    let body = first_element(tree, "body") ?? tree.document()
+    let text = visible_text_below(tree, body)
+    if char_len(text) < MIN_CONTENT_LENGTH {
+        for id in JS_ROOT_IDS {
+            if tree.get_element_by_id(id).is_some() { return true }
+        }
+        if script_count > 3 { return true }
+    }
+    false
+}

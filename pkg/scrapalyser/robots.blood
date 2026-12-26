@@ -1,0 +1,135 @@
+/// robots.txt rules for any bot (`*`), as RFC 9309 reads them.
+namespace scrapalyser
+
+priv struct RobotsRule { allow: bool, pattern: str }
+
+priv struct RobotsLine { key: str, value: str }
+
+/// Each non-empty line as a lowercased key and a trimmed value, comments removed.
+priv fn robots_lines(text: str) -> Vec<RobotsLine> {
+    let out: Vec<RobotsLine> = []
+    for raw in text.lines() {
+        let line = raw.clone()
+        if (try line.find("#")) is .Ok(h) { line = line[..h].clone() }
+        let .Ok(colon) = try line.find(":") else { continue }
+        let key = std.text.ascii_lower_str(line[..colon].trim())
+        let value = line[colon + 1..].trim()
+        if key.is_empty() { continue }
+        out.push(RobotsLine { key, value })
+    }
+    out
+}
+
+/// The rules and the first valid crawl delay of every group that names `*`.
+priv fn star_groups(text: str) -> (Vec<RobotsRule>, Option<f64>) {
+    let rules: Vec<RobotsRule> = []
+    let delay: Option<f64> = .None
+    let applies = false
+    // A user-agent line after a rule starts a new group.
+    let in_agents = false
+    for l in robots_lines(text) {
+        if l.key == "user-agent" {
+            if !in_agents { applies = false }
+            in_agents = true
+            if l.value == "*" { applies = true }
+            continue
+        }
+        if l.key == "sitemap" { continue }
+        in_agents = false
+        if !applies { continue }
+        if l.key == "allow" || l.key == "disallow" {
+            // An empty Disallow allows everything: it is no rule.
+            if !l.value.is_empty() { rules.push(RobotsRule { allow: l.key == "allow", pattern: l.value.clone() }) }
+        } else if l.key == "crawl-delay" && delay.is_none() {
+            let d = std.num.parse_f64(l.value) catch { std.Malformed { .. } => continue }
+            if d > 0.0 { delay = .Some(d) }
+        }
+    }
+    (rules, delay)
+}
+
+/// Whether `pattern` (with `*` wildcards and a trailing `$` anchor) matches the start of `path`.
+pub fn robots_pattern_matches(pattern: str, path: str) -> bool {
+    let anchored = pattern.ends_with("$")
+    let pat = if anchored { pattern[..pattern.len() - 1].clone() } else { pattern.clone() }
+    // Backtracking over `*` with the classic two-pointer walk.
+    let p: u64 = 0
+    let s: u64 = 0
+    let star: Option<u64> = .None
+    let mark: u64 = 0
+    loop {
+        if p == pat.len() {
+            if !anchored || s == path.len() { return true }
+        } else if pat.byte(p) == '*' {
+            star = .Some(p)
+            p += 1
+            mark = s
+            continue
+        } else if s < path.len() && pat.byte(p) == path.byte(s) {
+            p += 1
+            s += 1
+            continue
+        }
+        let .Some(st) = star else { return false }
+        if mark >= path.len() { return false }
+        mark += 1
+        s = mark
+        p = st + 1
+    }
+}
+
+/// The path and query of a URL, as robots rules see it.
+priv fn robots_path_of(url: str) -> str {
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return "/" }
+    let path = if u.path.is_empty() { "/" } else { u.path.clone() }
+    match u.query {
+        .Some(q) => { if q.is_empty() { path } else { "$path?$q" } }
+        .None => path
+    }
+}
+
+/// Whether rules allow `path`: the longest matching pattern wins, Allow on ties, allowed when none match.
+priv fn allowed_by(rules: Vec<RobotsRule>, path: str) -> bool {
+    let best_len: u64 = 0
+    let best_allow = true
+    let any = false
+    for r in rules {
+        if !robots_pattern_matches(r.pattern, path) { continue }
+        let n = r.pattern.len()
+        if !any || n > best_len || (n == best_len && r.allow) {
+            best_len = n
+            best_allow = r.allow
+            any = true
+        }
+    }
+    best_allow
+}
+
+priv fn robots_found(page: Option<SidePage>) -> bool {
+    match page {
+        .Some(p) => p.status == 200 && !p.text.trim().is_empty()
+        .None => false
+    }
+}
+
+/// What robots.txt says about the final URL, or its `found: false` form.
+pub fn evaluate_robots(robots: Option<SidePage>, final_url: str) -> RobotsInfo {
+    if !robots_found(robots) { return RobotsInfo { found: false, url: .None, allowed: .None, crawl_delay: .None } }
+    let .Some(page) = robots else { return RobotsInfo { found: false, url: .None, allowed: .None, crawl_delay: .None } }
+    let (rules, delay) = star_groups(page.text)
+    RobotsInfo { found: true, url: .Some(page.url.clone()), allowed: .Some(allowed_by(rules, robots_path_of(final_url))), crawl_delay: delay }
+}
+
+/// The `Sitemap:` values of a robots.txt, each once, in order, unresolved.
+pub fn declared_sitemaps(robots: Option<SidePage>) -> Vec<str> {
+    let out: Vec<str> = []
+    if !robots_found(robots) { return out }
+    let .Some(page) = robots else { return out }
+    for l in robots_lines(page.text) {
+        if l.key != "sitemap" || l.value.is_empty() { continue }
+        // `\S+`: the value up to the first white space.
+        let v = std.text.split_whitespace(l.value)[0].clone()
+        if !out.contains(v) { out.push(v) }
+    }
+    out
+}

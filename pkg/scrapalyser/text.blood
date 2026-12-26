@@ -1,0 +1,72 @@
+/// The plain-text English report.
+namespace scrapalyser
+
+priv fn or_none(v: Option<str>) -> str { match v { .Some(s) => s.clone(), .None => "none" } }
+
+/// A crawl delay as Python prints a float: `5.0`, `2.5`.
+pub fn show_delay(d: f64) -> str {
+    let s = std.text.show(d)
+    if s.contains(".") || s.contains("e") || s.contains("n") || s.contains("i") { s } else { "$s.0" }
+}
+
+priv fn yes_no(b: bool) -> str { if b { "true" } else { "false" } }
+
+/// The report as the lines of the spec's text layout, without a trailing newline.
+pub fn render_text(r: Report) -> str {
+    let lines: Vec<str> = []
+    lines.push("URL: ${r.url}")
+    lines.push("Status: ${r.status}")
+    match r.blocking {
+        .Some(b) => {
+            let detail = b.reason.clone()
+            if b.code is .Some(c) { detail.push(", code $c") }
+            if b.ray_id is .Some(ray) { detail.push(", cf-ray $ray") }
+            lines.push("Blocked: yes ($detail)")
+        }
+        .None => lines.push(if r.blocked { "Blocked: yes" } else { "Blocked: no" })
+    }
+    lines.push("Antibot: ${or_none(r.antibot.name)} (all: ${std.text.join(r.antibot.all, ", ")})")
+    if r.blocked {
+        lines.push("Technology: $BLOCKED")
+        lines.push("JS required: $BLOCKED")
+        lines.push("API endpoints: $BLOCKED")
+        lines.push("Embedded data: $BLOCKED")
+        lines.push("robots.txt: $BLOCKED")
+        lines.push("Sitemap: $BLOCKED")
+    } else {
+        lines.push("Technology: ${or_none(r.technology)}")
+        lines.push("JS required: ${match r.js_required { .Some(b) => yes_no(b), .None => "unknown" }}")
+        let endpoints: Vec<str> = match r.api { .Some(a) => a.endpoints.clone(), .None => [] }
+        lines.push("API endpoints: ${if endpoints.is_empty() { "none" } else { std.text.join(endpoints, ", ") }}")
+        let kinds: Vec<str> = match r.embedded_data { .Some(e) => [s.kind.clone() for s in e.sources], .None => [] }
+        lines.push("Embedded data: ${if kinds.is_empty() { "none" } else { std.text.join(kinds, ", ") }}")
+        let robots_line = match r.robots_txt {
+            .Some(rb) => {
+                let delay = match rb.crawl_delay { .Some(d) => show_delay(d), .None => "none" }
+                match rb.allowed {
+                    .Some(a) => if rb.found { "${if a { "allowed" } else { "disallowed" }} (crawl-delay: $delay)" } else { "not found (crawl-delay: none)" }
+                    .None => if rb.found { "unknown (crawl-delay: $delay)" } else { "not found (crawl-delay: none)" }
+                }
+            }
+            .None => "not found (crawl-delay: none)"
+        }
+        lines.push("robots.txt: $robots_line")
+        let sitemap_line = match r.sitemap {
+            .Some(sm) => "${or_none(sm.url)} (${sm.urls.len()} valid, ${sm.declared_in_robots} declared in robots)"
+            .None => "none (0 valid, 0 declared in robots)"
+        }
+        lines.push("Sitemap: $sitemap_line")
+    }
+    let rl = r.rate_limit
+    lines.push("Rate limit: ${if rl.detected { "detected" } else { "none" }} (limit: ${or_none(rl.limit)}, remaining: ${or_none(rl.remaining)}, reset: ${or_none(rl.reset)}, retry-after: ${or_none(rl.retry_after)}, policy: ${or_none(rl.policy)})")
+    let login = match r.login_wall {
+        .Some(lw) => {
+            let state = if r.blocked { BLOCKED.clone() } else { match lw.kind { .Some(k) => "detected: $k", .None => "none" } }
+            "$state (login available: ${yes_no(lw.login_available)})"
+        }
+        .None => if r.blocked { "$BLOCKED (login available: false)" } else { "none (login available: false)" }
+    }
+    lines.push("Login wall: $login")
+    lines.push("Proxy: ${or_none(r.proxy)}")
+    std.text.join(lines, "\n")
+}

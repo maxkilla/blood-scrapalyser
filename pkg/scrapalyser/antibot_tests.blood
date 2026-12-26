@@ -1,0 +1,61 @@
+/// Ported from upstream `tests/test_detectors.py`.
+namespace scrapalyser
+
+priv fn ab(headers: Vec<(str, str)>, cookies: Vec<(str, str)>, page: str) -> AntibotInfo {
+    detect_antibot(headers, cookies, html.parse_html(page))
+}
+
+priv fn finds(headers: Vec<(str, str)>, cookies: Vec<(str, str)>, page: str, expected: str) -> bool {
+    let r = ab(headers, cookies, page)
+    r.detected && r.all.contains(expected)
+}
+
+test "antibot signatures" {
+    assert finds([("cf-ray", "x")], [], "", "Cloudflare")
+    assert finds([], [], "<script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\"></script>", "Cloudflare Turnstile")
+    assert finds([], [("datadome", "x")], "", "DataDome")
+    assert finds([], [("_px3", "x")], "", "PerimeterX")
+    assert finds([("akamai-grn", "0.54c8c217")], [], "", "Akamai")
+    assert finds([], [("_abck", "x")], "", "Akamai")
+    assert finds([("x-kpsdk-ct", "x")], [], "", "Kasada")
+    assert finds([], [("kp_uidz", "x")], "", "Kasada")
+    assert finds([], [("incap_ses_123_456", "x")], "", "Imperva")
+    assert finds([("x-sucuri-id", "1")], [], "", "Sucuri")
+    assert finds([], [("_fs_ch_st_fsbmuei20mquijb9", "x")], "", "Fastly")
+    assert finds([("x-amz-cf-id", "x")], [], "", "AWS WAF / CloudFront")
+    assert finds([], [], "<script src=\"/recaptcha/api.js\"></script>", "reCAPTCHA")
+    assert finds([], [], "<script src=\"https://js.hcaptcha.com/1/api.js\"></script>", "hCaptcha")
+}
+
+test "turnstile only with its script" {
+    assert ab([("cf-ray", "x")], [("__cf_bm", "y")], "").all == ["Cloudflare"]
+}
+
+test "turnstile hides plain cloudflare" {
+    let r = ab([("cf-ray", "x")], [], "<script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\"></script>")
+    assert r.all == ["Cloudflare Turnstile"] && r.name is .Some("Cloudflare Turnstile")
+}
+
+test "all antibots are listed in signature order" {
+    let r = ab([("cf-ray", "x")], [("_px3", "y")], "")
+    assert r.all == ["Cloudflare", "PerimeterX"] && r.name is .Some("Cloudflare")
+}
+
+test "no antibot" {
+    let r = ab([], [], "<p>hello</p>")
+    assert !r.detected && r.name is .None && r.all.is_empty()
+}
+
+test "a custom header is an unknown antibot" {
+    assert ab([("x-shield", "1")], [], "").all == [UNKNOWN_ANTIBOT]
+}
+
+test "random cookies with an obfuscated script are an unknown antibot" {
+    let v = std.text.repeat("q", 40)
+    let cookies: Vec<(str, str)> = [("abcdefghijklmnopqrstuv", v.clone()), ("zyxwvutsrqponmlkjihgfe", v.clone())]
+    let script = "<script>${std.text.repeat("a=b;", 200)}</script>"
+    assert ab([], cookies, script).name == .Some(UNKNOWN_ANTIBOT.clone())
+    // Either alone is not enough.
+    assert !ab([], cookies, "<p>x</p>").detected
+    assert !ab([], [], script).detected
+}

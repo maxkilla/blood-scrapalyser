@@ -1,0 +1,115 @@
+/// Which antibot products a page shows. Ported from upstream `modules/antibot.py`.
+namespace scrapalyser
+
+priv struct Signature {
+    name: str
+    headers: Vec<str>
+    /// Cookie name prefixes: Imperva sets `incap_ses_<id>`.
+    cookies: Vec<str>
+    scripts: Vec<str>
+}
+
+priv fn sig(name: str, move headers: Vec<str>, move cookies: Vec<str>, move scripts: Vec<str>) -> Signature {
+    Signature { name: name.clone(), headers, cookies, scripts }
+}
+
+/// In upstream order: the first match is the report's `name`.
+priv fn signatures() -> Vec<Signature> {
+    [
+        // Script only: cf-ray and __cf_bm are on every Cloudflare site.
+        sig("Cloudflare Turnstile", [], [], ["challenges.cloudflare.com/turnstile"]),
+        sig("Cloudflare", ["cf-ray"], ["__cfduid", "__cf_bm"], []),
+        sig("DataDome", ["x-datadome"], ["dd_at", "datadome"], ["datadome.co"]),
+        sig("PerimeterX", [], ["_px", "_pxhd", "_pxde"], ["px.js", "client.perimeterx.net"]),
+        sig("Akamai", ["akamai-grn", "akamai-request-bc"], ["ak_bmsc", "bm_sz", "_abck", "bm_sv", "_bman", "akavpau_"], []),
+        sig("Kasada", ["x-kpsdk-ct", "x-kpsdk-r", "x-kpsdk-c"], ["kp_uidz", "tkrm_alpekz"], ["kkrta", "kasada.io", "x-kpsdk-im", "/ips.js"]),
+        sig("Imperva", ["x-iinfo", "x-cdn-forward"], ["incap_ses", "visid_incap", "nlbi_"], ["imperva.com", "incapsula.com"]),
+        // Fastly Bot Management client challenge: short-lived _fs_ch_st_* / _fs_ch_cp_* cookies.
+        sig("Fastly", [], ["_fs_ch_"], []),
+        sig("AWS WAF / CloudFront", ["x-amz-cf-id", "x-amzn-waf-action"], ["aws-waf-token"], ["awswaf.com"]),
+        sig("Sucuri", ["x-sucuri-id", "x-sucuri-cache"], [], ["sucuri.net"]),
+        sig("reCAPTCHA", [], [], ["/recaptcha/", "recaptcha.net"]),
+        sig("hCaptcha", [], [], ["hcaptcha.com"]),
+    ]
+}
+
+/// Headers that point to a custom or unknown protection.
+priv const CUSTOM_ANTIBOT_HEADERS: [str; 6] = ["x-distil-cs", "x-distil-uid", "x-bot-protection", "x-waf", "x-shield", "x-protected-by"]
+
+pub const UNKNOWN_ANTIBOT: str = "Unknown / Custom antibot"
+
+priv fn cookie_matches(cookies: Vec<(str, str)>, prefixes: Vec<str>) -> bool {
+    for c in cookies {
+        for p in prefixes {
+            if c.0.starts_with(p) { return true }
+        }
+    }
+    false
+}
+
+/// `^[a-zA-Z0-9_-]{20,}$`
+priv fn looks_random(name: str) -> bool {
+    if name.len() < 20 { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn has_suspicious_cookies(cookies: Vec<(str, str)>, known: Vec<str>) -> bool {
+    let count: u64 = 0
+    for c in cookies {
+        let is_known = known.any({ p => c.0.starts_with(p) })
+        if !is_known && looks_random(c.0) && char_len(c.1) > 30 { count += 1 }
+    }
+    count >= 2
+}
+
+priv fn has_obfuscated_scripts(tree: dom.DomTree) -> bool {
+    for s in elements(tree, "script") {
+        if attr_or_empty(tree, s, "src").is_empty() {
+            let content = text_of(tree, s).trim()
+            let n = char_len(content)
+            if n > 500 && (std.text.count(content, " ") * 20) < n { return true }
+        }
+    }
+    false
+}
+
+/// The script sources (or inline text when a script has no source), joined and lowercased.
+priv fn scripts_blob(tree: dom.DomTree) -> str {
+    let parts: Vec<str> = []
+    for s in elements(tree, "script") {
+        let src = attr_or_empty(tree, s, "src")
+        parts.push(if src.is_empty() { text_of(tree, s) } else { src })
+    }
+    std.text.ascii_lower_str(std.text.join(parts, " "))
+}
+
+/// The antibot products a response shows. A site can stack several.
+pub fn detect_antibot(headers: Vec<(str, str)>, cookies: Vec<(str, str)>, tree: dom.DomTree) -> AntibotInfo {
+    let scripts = scripts_blob(tree)
+    let found: Vec<str> = []
+    let known: Vec<str> = []
+    for s in signatures() {
+        let header_hit = s.headers.any({ h => has_name(headers, h) })
+        let cookie_hit = cookie_matches(cookies, s.cookies)
+        let script_hit = s.scripts.any({ p => scripts.contains(p) })
+        if header_hit || cookie_hit || script_hit { found.push(s.name.clone()) }
+        for c in s.cookies { known.push(c.clone()) }
+    }
+    // "Cloudflare Turnstile" already says Cloudflare.
+    if found.contains("Cloudflare Turnstile") && found.contains("Cloudflare") {
+        found = found.filter { n => n != "Cloudflare" }
+    }
+    if !found.is_empty() {
+        return AntibotInfo { detected: true, name: .Some(found[0].clone()), all: found }
+    }
+    let custom_header = CUSTOM_ANTIBOT_HEADERS.any({ h => has_name(headers, h) })
+    if custom_header || (has_suspicious_cookies(cookies, known) && has_obfuscated_scripts(tree)) {
+        return AntibotInfo { detected: true, name: .Some(UNKNOWN_ANTIBOT), all: [UNKNOWN_ANTIBOT] }
+    }
+    AntibotInfo { detected: false, name: .None, all: [] }
+}

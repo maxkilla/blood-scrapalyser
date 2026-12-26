@@ -16,16 +16,18 @@
 
 ### Task 0: Commit the Blood 0.0.23 port, vendored packages, and spec
 
+> Done in this repository by vendoring the vein packages at 69159ebe (dom, html with its dom dep, encoding, net, selectors, ssrf, wire, brotli, h2). `blood check` passes and the html tests pass 95/95. `vein.main` is not part of this repository; it was built separately from the same vein commit.
+
 **Files:**
 - Modified: `workspace.blood`, `README.md`, `docs/DESIGN.md`, `pkg/html/package.blood`, `pkg/wire/{package.blood,native.blood,wait.blood,lookup.c}`
 - Added: `pkg/regex/`, `pkg/verify/`, `docs/superpowers/specs/2026-12-26-blood-scrapalyser-design.md`, `docs/superpowers/plans/2026-12-26-blood-scrapalyser.md`
 
-- [ ] **Step 1: Verify the baseline builds and checks**
+- [x] **Step 1: Verify the baseline builds and checks**
 
 Run: `cd ~/Repos/vein && blood check && blood test pkg/html && blood build vein.main -o /tmp/vein-bin`
 Expected: `ok: check`; html tests `passed=95 failed=0 refused=0`; `ok: built vein.main -> /tmp/vein-bin`.
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```bash
 cd ~/Repos/vein
@@ -45,7 +47,7 @@ git commit -m "chore: port vein workspace to Blood 0.0.23 on macOS and add scrap
 - Create: `pkg/scrapalyser/dom_util.blood`
 - Test: `pkg/scrapalyser/model_tests.blood`
 
-- [ ] **Step 1: Create `pkg/scrapalyser/package.blood`**
+- [x] **Step 1: Create `pkg/scrapalyser/package.blood`**
 
 ```blood
 Package {
@@ -60,7 +62,7 @@ Package {
 }
 ```
 
-- [ ] **Step 2: Create `pkg/scrapalyser/model.blood`**
+- [x] **Step 2: Create `pkg/scrapalyser/model.blood`**
 
 ```blood
 namespace scrapalyser
@@ -121,20 +123,20 @@ pub fn first_value(pairs: Vec<(str, str)>, name: str) -> Option<str> { ... }
 pub fn has_name(pairs: Vec<(str, str)>, name: str) -> bool { ... }
 ```
 
-- [ ] **Step 3: Create `pkg/scrapalyser/dom_util.blood`**
+- [x] **Step 3: Create `pkg/scrapalyser/dom_util.blood`**
 
 Helper functions: `elements`, `element_attr`, `is_hidden_tag`, `visible_text`, `text_of`, `contains_ci`.
 
-- [ ] **Step 4: Write failing tests `pkg/scrapalyser/model_tests.blood`**
+- [x] **Step 4: Write failing tests `pkg/scrapalyser/model_tests.blood`**
 
 Tests for JSON contract, visible text skipping, element helpers, header helpers.
 
-- [ ] **Step 5: Run tests, expect compile failure for missing modules**
+- [x] **Step 5: Run tests, expect compile failure for missing modules**
 
 Run: `blood check pkg/scrapalyser` then `blood test pkg/scrapalyser`.
 Expected: `passed=2 failed=0 refused=0`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add pkg/scrapalyser
@@ -145,21 +147,21 @@ git commit -m "feat(scrapalyser): add pure model and DOM helpers"
 
 **Files:** Create `pkg/scrapalyser/blocking.blood`, `pkg/scrapalyser/blocking_tests.blood`. Port from `/tmp/scrapalyser/scrapalyser/blocking.py`.
 
-- [ ] **Step 1: Write failing tests** covering 403/429 blocks, CF `cf-mitigated: challenge`, strong markers, Akamai reference, weak markers, `diagnose` mapping.
+- [x] **Step 1: Write failing tests** covering 403/429 blocks, CF `cf-mitigated: challenge`, strong markers, Akamai reference, weak markers, `diagnose` mapping.
 
-- [ ] **Step 2: Implement `blocking.blood`** — port constants and logic from upstream `scrapalyser/blocking.py`.
+- [x] **Step 2: Implement `blocking.blood`** — port constants and logic from upstream `scrapalyser/blocking.py`.
 
-- [ ] **Step 3: Run** `blood test pkg/scrapalyser`, commit `feat(scrapalyser): port blocking detection and diagnosis`.
+- [x] **Step 3: Run** `blood test pkg/scrapalyser`, commit `feat(scrapalyser): port blocking detection and diagnosis`.
 
 ### Task 3: Antibot detector
 
 **Files:** Create `pkg/scrapalyser/antibot.blood`, `pkg/scrapalyser/antibot_tests.blood`. Data from `/tmp/scrapalyser/scrapalyser/modules/antibot.py`.
 
-- [ ] **Step 1: Write failing tests** for all 12 vendors, stacking, ordering, custom header, suspicious cookies + obfuscated script.
+- [x] **Step 1: Write failing tests** for all 12 vendors, stacking, ordering, custom header, suspicious cookies + obfuscated script.
 
-- [ ] **Step 2: Implement `antibot.blood`** — port SIGNATURES, CUSTOM_ANTIBOT_HEADERS, SUSPICIOUS_COOKIE_PATTERN from upstream.
+- [x] **Step 2: Implement `antibot.blood`** — port SIGNATURES, CUSTOM_ANTIBOT_HEADERS, SUSPICIOUS_COOKIE_PATTERN from upstream.
 
-- [ ] **Step 3: Run** `blood test pkg/scrapalyser`, commit `feat(scrapalyser): port antibot signature detection`.
+- [x] **Step 3: Run** `blood test pkg/scrapalyser`, commit `feat(scrapalyser): port antibot signature detection`.
 
 ---
 
@@ -167,12 +169,12 @@ git commit -m "feat(scrapalyser): add pure model and DOM helpers"
 
 Tasks 4-9 follow TDD: write fixture tests, run `blood test pkg/scrapalyser`, implement module, rerun tests, commit.
 
-Task 4: Technology (`technology.blood`) — port 12 signatures.
-Task 5: JS required (`js_check.blood`) — count scripts, visible text < 500, SPA mount IDs.
-Task 6: Embedded data (`embedded_data.blood`) — JSON-LD, script IDs, window vars, Next Flight.
-Task 7: API endpoints (`api.blood`) — CSP, `__NEXT_DATA__`, inline patterns, domain exclusion.
-Task 8: Rate limit (`rate_limit.blood`) — 12-entry HEADERS map.
-Task 9: Login wall (`login_wall.blood`) — 401, redirect, form, login available.
+- [x] Task 4: Technology (`technology.blood`) — port 12 signatures.
+- [x] Task 5: JS required (`js_check.blood`) — count scripts, visible text < 500, SPA mount IDs.
+- [x] Task 6: Embedded data (`embedded_data.blood`) — JSON-LD, script IDs, window vars, Next Flight.
+- [x] Task 7: API endpoints (`api.blood`) — CSP, `__NEXT_DATA__`, inline patterns, domain exclusion.
+- [x] Task 8: Rate limit (`rate_limit.blood`) — 12-entry HEADERS map.
+- [x] Task 9: Login wall (`login_wall.blood`) — 401, redirect, form, login available.
 
 ---
 
@@ -180,27 +182,27 @@ Task 9: Login wall (`login_wall.blood`) — 401, redirect, form, login available
 
 ### Task 10: Robots evaluation (`robots.blood`)
 
-- [ ] Tests: `Sitemap:` parsing, `*` rules, `Crawl-delay`, empty/absent robots.
-- [ ] Implementation: `declared_sitemaps`, `evaluate` returning `RobotsInfo`.
-- [ ] Run tests, commit `feat(scrapalyser): add robots.txt evaluation`.
+- [x] Tests: `Sitemap:` parsing, `*` rules, `Crawl-delay`, empty/absent robots.
+- [x] Implementation: `declared_sitemaps`, `evaluate` returning `RobotsInfo`.
+- [x] Run tests, commit `feat(scrapalyser): add robots.txt evaluation`.
 
 ### Task 11: Sitemap evaluation (`sitemap.blood`)
 
-- [ ] Tests: valid XML, `.gz` validity, placeholder status 0, `urls` order.
-- [ ] Implementation: `is_valid`, `evaluate` with one-to-one candidate/page pairing.
-- [ ] Run tests, commit `feat(scrapalyser): add sitemap validation`.
+- [x] Tests: valid XML, `.gz` validity, placeholder status 0, `urls` order.
+- [x] Implementation: `is_valid`, `evaluate` with one-to-one candidate/page pairing.
+- [x] Run tests, commit `feat(scrapalyser): add sitemap validation`.
 
 ### Task 12: Scan orchestration (`scan.blood`)
 
-- [ ] Tests: non-blocked fills all fields; blocked nulls page-dependent fields; `scanned_at` echoed.
-- [ ] Implementation: `scan(input: ScanInput) -> Report` with blocking check, detector orchestration, robots/sitemap.
-- [ ] Run tests, commit `feat(scrapalyser): assemble reports in scan`.
+- [x] Tests: non-blocked fills all fields; blocked nulls page-dependent fields; `scanned_at` echoed.
+- [x] Implementation: `scan(input: ScanInput) -> Report` with blocking check, detector orchestration, robots/sitemap.
+- [x] Run tests, commit `feat(scrapalyser): assemble reports in scan`.
 
 ### Task 13: Text report (`text.blood`)
 
-- [ ] Tests: full report rendering, blocked `blocked by antibot` format; `unknown`/`none` for null options.
-- [ ] Implementation: `render(report: Report) -> str` following the spec's Text report layout.
-- [ ] Run tests, commit `feat(scrapalyser): render English text reports`.
+- [x] Tests: full report rendering, blocked `blocked by antibot` format; `unknown`/`none` for null options.
+- [x] Implementation: `render(report: Report) -> str` following the spec's Text report layout.
+- [x] Run tests, commit `feat(scrapalyser): render English text reports`.
 
 ---
 
@@ -208,37 +210,37 @@ Task 9: Login wall (`login_wall.blood`) — 401, redirect, form, login available
 
 ### Task 14: Package skeleton and options (`options.blood`)
 
-- [ ] `package.blood`, `options.blood`, `options_tests.blood`.
-- [ ] `Options` struct with `urls`, `json`, `proxy`, `timeout_s`, `workers`, `save`, `save_dir`, `user_agent`, `allow_private`.
-- [ ] `parse(args) -> Command` with `--json`, `--proxy`, `--timeout`, `--workers`, `--save`, `--save-dir`, `--user-agent`, `--allow-private-network`, `--version`, `--help`.
-- [ ] Run tests, commit `feat(scrapalyser): add CLI options and proxy parsing`.
+- [x] `package.blood`, `options.blood`, `options_tests.blood`.
+- [x] `Options` struct with `urls`, `json`, `proxy`, `timeout_s`, `workers`, `save`, `save_dir`, `user_agent`, `allow_private`.
+- [x] `parse(args) -> Command` with `--json`, `--proxy`, `--timeout`, `--workers`, `--save`, `--save-dir`, `--user-agent`, `--allow-private-network`, `--version`, `--help`.
+- [x] Run tests, commit `feat(scrapalyser): add CLI options and proxy parsing`.
 
 ### Task 15: Page fetch (`fetch.blood`)
 
-- [ ] `Fetched` struct, `FetchError`, `fetch(client, deadline_ns, o, url) -> Fetched`.
-- [ ] `Guarded` resolver layer from `apps/vein/visit.blood`.
-- [ ] Header collection, cookie jar, `read_all`, `html.parse_html`, `tree` snapshot.
-- [ ] Proxy password redaction (`Proxy.hide`).
-- [ ] Run tests, commit `feat(scrapalyser): page fetch`.
+- [x] `Fetched` struct, `FetchError`, `fetch(client, deadline_ns, o, url) -> Fetched`.
+- [x] `Guarded` resolver layer from `apps/vein/visit.blood`.
+- [x] Header collection, cookie jar, `read_all`, `html.parse_html`, `tree` snapshot.
+- [x] Proxy password redaction (`Proxy.hide`).
+- [x] Run tests, commit `feat(scrapalyser): page fetch`.
 
 ### Task 16: Side phase (`side.blood`)
 
-- [ ] `side_phase(client, deadline_ns, o, origin_url) -> SideResults`.
-- [ ] Robots fetch (`/robots.txt`, `/robot.txt`), sitemap candidates (`declared[:10]` or 5 usual paths), gzip handling.
-- [ ] 17 max side requests, 15s cap, 2 KiB peek, 64 KiB gzip decompression.
-- [ ] Run tests, commit `feat(scrapalyser): side phase`.
+- [x] `side_phase(client, deadline_ns, o, origin_url) -> SideResults`.
+- [x] Robots fetch (`/robots.txt`, `/robot.txt`), sitemap candidates (`declared[:10]` or 5 usual paths), gzip handling.
+- [x] 17 max side requests, 15s cap, 2 KiB peek, 64 KiB gzip decompression.
+- [x] Run tests, commit `feat(scrapalyser): side phase`.
 
 ### Task 17: Render and save (`render.blood`)
 
-- [ ] `OutputItem { Report, Error }`, `render_json`, `render_text`, `save(path, content)`.
-- [ ] File name helper `out_name(index, url, ext)`.
-- [ ] Run tests, commit `feat(scrapalyser): render and save`.
+- [x] `OutputItem { Report, Error }`, `render_json`, `render_text`, `save(path, content)`.
+- [x] File name helper `out_name(index, url, ext)`.
+- [x] Run tests, commit `feat(scrapalyser): render and save`.
 
 ### Task 18: Main wiring (`main.blood`) + integration tests
 
-- [ ] `main.blood`: parse args, open `wire.Client`, `scope(max_concurrency = workers)` + `fork`, stamp `report.proxy`, render, save, print, exit code.
-- [ ] Integration tests with local HTTP server or vein test rig.
-- [ ] Run `blood test apps/scrapalyser`, commit `feat(scrapalyser): wire CLI with fetch, side phase, rendering and concurrency`.
+- [x] `main.blood`: parse args, open `wire.Client`, `scope(max_concurrency = workers)` + `fork`, stamp `report.proxy`, render, save, print, exit code.
+- [x] Integration tests with local HTTP server or vein test rig.
+- [x] Run `blood test apps/scrapalyser`, commit `feat(scrapalyser): wire CLI with fetch, side phase, rendering and concurrency`.
 
 ---
 
@@ -246,12 +248,12 @@ Task 9: Login wall (`login_wall.blood`) — 401, redirect, form, login available
 
 ### Task 19: Cross-check fixtures and live comparison
 
-- [ ] Ensure ported fixture cases from `/tmp/scrapalyser/tests/test_detectors.py`, `test_blocking.py`, `test_robots.py` exist as Blood tests.
-- [ ] Build `blood build scrapapp.main -o /tmp/scrapalyser`.
-- [ ] Manual comparison of live reports against Python scrapalyser on a few public sites (non-blocking sanity check).
+- [x] Ensure ported fixture cases from `/tmp/scrapalyser/tests/test_detectors.py`, `test_blocking.py`, `test_robots.py` exist as Blood tests.
+- [x] Build `blood build scrapapp.main -o /tmp/scrapalyser`.
+- [ ] Manual comparison of live reports against Python scrapalyser on a few public sites (non-blocking sanity check). Not done yet: needs a machine with open internet access and the Python scrapalyser installed. `apps/scrapalyser/testdata/integration.sh` covers the CLI end to end against a local site meanwhile.
 
 ### Task 20: Finish gate
 
-- [ ] Run `blood check`, `blood lint pkg/scrapalyser apps/scrapalyser`, `blood test pkg/scrapalyser` and `blood test apps/scrapalyser` (all pass, 0 refused).
-- [ ] Build binary `blood build scrapapp.main -o /tmp/scrapalyser`.
-- [ ] Commit final, e.g. `feat(scrapalyser): complete Blood scrapalyser rewrite`.
+- [x] Run `blood check`, `blood lint pkg/scrapalyser apps/scrapalyser`, `blood test pkg/scrapalyser` and `blood test apps/scrapalyser` (all pass, 0 refused).
+- [x] Build binary `blood build scrapapp.main -o /tmp/scrapalyser`.
+- [x] Commit final, e.g. `feat(scrapalyser): complete Blood scrapalyser rewrite`.

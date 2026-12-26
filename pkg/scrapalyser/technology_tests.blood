@@ -1,0 +1,35 @@
+/// Ported from upstream `tests/test_detectors.py`.
+namespace scrapalyser
+
+priv fn tech_of(page: str, url: str, headers: Vec<(str, str)>) -> str {
+    detect_technology(url, headers, html.parse_html(page), page)
+}
+
+test "search results linking to wordpress are not wordpress" {
+    let page = "<a href=\"https://blog.fr/wp-content/x.jpg\">r</a><img src=\"https://blog.fr/wp-content/uploads/a.png\">"
+    assert tech_of(page, "https://www.google.com/search?q=a", []) == STATIC_HTML
+}
+
+test "wordpress" {
+    let url = "https://monsite.fr/"
+    assert tech_of("<link rel=\"stylesheet\" href=\"/wp-content/themes/t/style.css\">", url, []) == "WordPress"
+    assert tech_of("<script src=\"https://cdn.monsite.fr/wp-includes/js/jquery.js\"></script>", url, []) == "WordPress"
+    assert tech_of("<meta name=\"generator\" content=\"WordPress 6.5\">", url, []) == "WordPress"
+    assert tech_of("", url, [("x-pingback", "https://monsite.fr/xmlrpc.php")]) == "WordPress"
+}
+
+test "nextjs" {
+    assert tech_of("<script id=\"__NEXT_DATA__\" type=\"application/json\">{}</script>", "https://monsite.fr/", []) == "Next.js"
+    assert tech_of("", "https://monsite.fr/", [("x-powered-by", "Next.js")]) == "Next.js"
+}
+
+test "the first signature in order wins" {
+    // Both Next.js and React markers: Next.js comes first.
+    assert tech_of("<div data-reactroot></div><script src=\"/_next/static/a.js\"></script>", "https://a.fr/", []) == "Next.js"
+    assert tech_of("<div data-reactroot></div>", "https://a.fr/", []) == "React"
+    assert tech_of("<script src=\"https://cdn.shopify.com/s/x.js\"></script>", "https://a.fr/", []) == "Shopify"
+}
+
+test "plain pages are static html" {
+    assert tech_of("<p>hello</p>", "https://a.fr/", [("server", "nginx")]) == STATIC_HTML
+}

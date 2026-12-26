@@ -1,0 +1,268 @@
+/// Undoes `Content-Encoding` as browsers do: names in any case, `deflate` with or without its zlib header,
+/// and no complaint about bytes after the compressed data. A damaged body still gives everything that
+/// came before the damage. A body that was compressed several times goes through one layer for each.
+///
+/// Everything is decoded as it comes, in steps of a few milliseconds at the most. A small body can hold work
+/// for minutes, so the caller has to be able to look at the clock between any two of them.
+namespace wire
+
+/// What a request offers when its caller does not say.
+priv const ACCEPT_ENCODING: str = "gzip, deflate, br, zstd"
+
+@derive(Copy, Eq, Show)
+priv enum Coding { Plain, Gzip, Deflate, Brotli, Zstd }
+
+/// More layers than any honest server uses. Each one costs memory, and a bomb needs several.
+priv const MAX_LAYERS: u64 = 5
+
+/// The encodings of a body, in the order they were applied. A body with an unknown one among them is handed
+/// over as it is.
+priv fn codings_of(headers: Headers) -> Vec<Coding> fails { Error } {
+    let found: Vec<Coding> = []
+    for value in headers.values("content-encoding") {
+        for part in (value_text(value) ?? "?").split(",") {
+            found.push(match std.text.ascii_lower_str(part.trim()) {
+                "" | "identity" => continue
+                "gzip" | "x-gzip" => .Gzip
+                "deflate" => .Deflate
+                "br" => .Brotli
+                "zstd" => .Zstd
+                _ => return []
+            })
+            if found.len() > MAX_LAYERS { fail error(.Decode, "the body is compressed more than $MAX_LAYERS times") }
+        }
+    }
+    found
+}
+
+/// Undoes one encoding.
+priv struct Decoder {
+    coding: Coding
+    /// The one that `coding` needs, if any. A decoder inside an `Option` could not be used in place.
+    gzip: Vec<std.compress.gzip.Decoder>
+    zstd: Vec<std.compress.zstd.Decoder>
+    brotli: Vec<brotli.Stream>
+    deflate: Vec<Inflater>
+    /// Input that the decoder has not taken yet. The ones for Brotli and deflate take all of it at once.
+    input: Vec<u8>
+    /// How many more bytes may come out of this layer.
+    left: u64
+    /// What the caller allows for the whole body.
+    limit: u64
+    /// Whether any input came. An empty body is fine in every encoding.
+    started: bool
+    /// No more input will come.
+    closing: bool
+    ended: bool
+    /// What is wrong, kept until the output from before it is handed over.
+    problem: Option<Error>
+    /// Why the input ended early. It outranks `problem`: a body that broke off is no fault of its compression.
+    blame: Option<Error>
+}
+
+/// The most that one step gives.
+priv const DECODE_STEP: u64 = 65_536
+/// RFC 9659 allows no larger window on the web, and browsers refuse one.
+priv const ZSTD_WINDOW: u64 = 8_388_608
+
+/// What [[decode_some]] wants next.
+@derive(Copy, Eq, Show)
+priv enum Decoded {
+    /// Another call.
+    More
+    /// Input, or to hear that there is none.
+    Hungry
+    /// Nothing, that was the whole body.
+    Done
+}
+
+/// The layers that undo `codings`. The first one takes the body, the last one gives what the caller wants.
+priv fn new_layers(codings: Vec<Coding>, limit: u64) -> Vec<Decoder> {
+    if codings.is_empty() { return [new_layer(.Plain, limit, limit)] }
+    let layers: Vec<Decoder> = []
+    let n = codings.len()
+    for i in 0..n { layers.push(new_layer(codings[n - 1 - i], limit, if i == n - 1 { limit } else { roomy(limit) })) }
+    layers
+}
+
+/// What is still compressed may be a little longer than what is allowed in the end, because data that does
+/// not compress grows a little.
+priv fn roomy(limit: u64) -> u64 { limit + std.num.min(limit / 8 + 65_536, std.u64.MAX - limit) }
+
+priv fn new_layer(coding: Coding, limit: u64, left: u64) -> Decoder {
+    let d = Decoder {
+        coding, gzip: [], zstd: [], brotli: [], deflate: [], input: [], left, limit, started: false, closing: false, ended: false,
+        problem: .None, blame: .None,
+    }
+    if coding is .Gzip { d.gzip.push(new_gzip()) }
+    if coding is .Zstd {
+        let options = std.compress.zstd.DecodeOptions.strict_window(std.u64.MAX, ZSTD_WINDOW)
+        d.zstd.push(std.compress.zstd.Decoder.with_options(options))
+    }
+    if coding is .Brotli { d.brotli.push(brotli.Stream.new()) }
+    if coding is .Deflate { d.deflate.push(new_inflater()) }
+    d
+}
+
+priv fn new_gzip() -> std.compress.gzip.Decoder {
+    std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+}
+
+/// Adds the next piece of the body.
+priv fn feed_layers(mut layers: Vec<Decoder>, piece: [u8]) { feed_layer(mut layers[0], piece) }
+
+/// Says that no more of the body will come, and why, if that is not its end. [[decode_some]] still gives
+/// what is left inside.
+priv fn end_layers(mut layers: Vec<Decoder>, blame: Option<Error>) { end_layer(mut layers[0], blame) }
+
+/// Decodes a little, onto the end of `out`. It fails once it has handed over all there was.
+priv fn decode_some(mut layers: Vec<Decoder>, mut out: Vec<u8>) -> Decoded fails { Error } {
+    decode_from(mut layers, layers.len() - 1, mut out)?
+}
+
+/// [[decode_some]] for the layer `k`, which gets its input from the one before.
+priv fn decode_from(mut layers: Vec<Decoder>, k: u64, mut out: Vec<u8>) -> Decoded fails { Error } {
+    let result = decode_layer(mut layers[k], mut out)?
+    if !(result is .Hungry) || k == 0 { return result }
+    let piece: Vec<u8> = []
+    match try decode_from(mut layers, k - 1, mut piece) {
+        .Ok(.Hungry) => return .Hungry
+        .Ok(.More) => feed_layer(mut layers[k], piece)
+        .Ok(.Done) => end_layer(mut layers[k], .None)
+        .Err(e) => end_layer(mut layers[k], .Some(e.clone()))
+    }
+    .More
+}
+
+priv fn feed_layer(mut d: Decoder, piece: [u8]) {
+    if d.ended || piece.len() == 0 { return }
+    d.started = true
+    match d.coding {
+        .Brotli => d.brotli[0].feed(piece)
+        .Deflate => feed_inflater(mut d.deflate[0], piece)
+        _ => d.input.push_bytes(piece)
+    }
+}
+
+priv fn end_layer(mut d: Decoder, blame: Option<Error>) {
+    d.closing = true
+    if blame is .Some(_) { d.blame = blame.clone() }
+    if !d.started { d.ended = true }
+}
+
+priv fn decode_layer(mut d: Decoder, mut out: Vec<u8>) -> Decoded fails { Error } {
+    if !d.ended {
+        let start = out.len()
+        let hungry = match d.coding {
+            .Plain => pass_on(mut d, mut out)
+            .Gzip => gunzip_step(mut d, mut out)
+            .Zstd => unzstd_step(mut d, mut out)
+            .Brotli => unbrotli_step(mut d, mut out)
+            .Deflate => undeflate_step(mut d, mut out)
+        }
+        let made = out.len() - start
+        if made > d.left {
+            out.truncate(start + d.left)
+            made = d.left
+            d.problem = .Some(too_large(d.limit))
+            d.ended = true
+        }
+        d.left -= made
+        if made > 0 { return .More }
+        if !d.ended { return if hungry { .Hungry } else { .More } }
+    }
+    if d.blame is .Some(e) { fail e.clone() }
+    if d.problem is .Some(e) { fail e.clone() }
+    .Done
+}
+
+/// One byte more than is allowed shows that the body is too long.
+priv fn step_room(d: Decoder) -> u64 { std.num.min(d.left, DECODE_STEP - 1) + 1 }
+
+priv fn pass_on(mut d: Decoder, mut out: Vec<u8>) -> bool {
+    out.push_bytes(d.input)
+    d.input.clear()
+    d.ended = d.closing
+    !d.closing
+}
+
+/// Whether it needs more input. A body may be several gzip members in a row. Browsers stop after the first,
+/// so nothing that goes wrong later makes the body unusable.
+priv fn gunzip_step(mut d: Decoder, mut out: Vec<u8>) -> bool {
+    let room = step_room(d)
+    let finishing = d.closing && d.input.is_empty()
+    let failure = if finishing {
+        (try d.gzip[0].finish_bounded(room, mut out)).err()
+    } else {
+        // It takes all the input at once, and keeps what it has no room for.
+        let input = std.mem.replace(mut d.input, [])
+        (try d.gzip[0].push_bounded(input, room, mut out)).err()
+    }
+    if failure is .Some(e) {
+        d.ended = true
+        // Browsers ignore a wrong checksum. Here the caller gets the data first and then hears about it.
+        if d.gzip[0].members() == 0 {
+            d.problem = .Some(if e is .Truncated { cut_short() } else { damaged() })
+        }
+    }
+    if finishing && d.gzip[0].is_finished() { d.ended = true }
+    !d.closing
+}
+
+priv fn unzstd_step(mut d: Decoder, mut out: Vec<u8>) -> bool {
+    let start = out.len()
+    let room = step_room(d)
+    match try d.zstd[0].push_bounded(d.input, room, mut out) {
+        .Ok((used, _)) => {
+            d.input.drop_front(used)
+            if out.len() > start || !d.input.is_empty() { return false }
+            if !d.closing { return true }
+            if (try d.zstd[0].finish_reuse(mut out)) is .Err(_) { d.problem = .Some(cut_short()) }
+        }
+        // Another frame may always follow, so extra bytes count as a damaged one, as they do in Chrome.
+        .Err(_) => d.problem = .Some(damaged())
+    }
+    d.ended = true
+    false
+}
+
+priv fn unbrotli_step(mut d: Decoder, mut out: Vec<u8>) -> bool {
+    match try d.brotli[0].step(mut out) {
+        .Ok(.More) => return false
+        .Ok(.Hungry) => {
+            if d.closing { d.brotli[0].finish() }
+            return !d.closing
+        }
+        .Ok(.Done) => {}
+        .Err(e) => d.problem = .Some(if e is .Truncated { cut_short() } else { damaged() })
+    }
+    d.ended = true
+    false
+}
+
+priv fn undeflate_step(mut d: Decoder, mut out: Vec<u8>) -> bool {
+    match inflate_step(mut d.deflate[0], d.closing, mut out) {
+        .More => return false
+        .Hungry => {
+            if !d.closing { return true }
+            d.problem = .Some(cut_short())
+        }
+        .Whole => {}
+        .Broken => d.problem = .Some(damaged())
+    }
+    d.ended = true
+    false
+}
+
+/// Without its header a deflate stream looks like random bytes, so this is how browsers tell, too.
+priv fn has_zlib_header(raw: [u8]) -> bool {
+    if raw.len() < 2 { return false }
+    let first = raw[0].to_u32()
+    (first & 15) == 8 && (first >> 4) <= 7 && (first * 256 + raw[1].to_u32()) % 31 == 0
+}
+
+priv fn cut_short() -> Error { error(.Decode, "the compressed body is cut short") }
+
+priv fn damaged() -> Error { error(.Decode, "the compressed body is damaged") }
+
+priv fn too_large(limit: u64) -> Error { error(.TooLarge, "the body is longer than $limit bytes") }
