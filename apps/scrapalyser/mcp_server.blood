@@ -160,7 +160,7 @@ pub fn run_tool(client: wire.Client, o: Options, name: str, arguments: str) -> s
             let url = url_arg(arguments)?
             let asked = o.clone()
             let format = text_arg(arguments, "format")? ?? "markdown"
-            let .Some(d) = dump.dump_named(format) else { fail tool_error("format must be html, text, content, links, json or markdown") }
+            let .Some(d) = dump.dump_named(format) else { fail tool_error("format must be html, text, content, links, json, markdown or accessibility") }
             asked.dump = d
             asked.select = text_arg(arguments, "select")?
             let max = count_arg(arguments, "max_chars", DEFAULT_MAX_CHARS)?
@@ -189,6 +189,6 @@ pub fn mcp_tools() -> Vec<mcp.Tool> {
     [
         reads("scan", "Scan a web page and report what a scraper would run into: blocking, antibot, CDN, technology, JavaScript, API endpoints, embedded data, robots.txt, sitemaps, rate limits and login walls, ending in verdict.strategy (static_fetch, js_rendering, residential_ip or blocked) with its reasons. Returns the report as JSON.", r#"{"type":"object","properties":{"url":{"type":"string","description":"The page, http or https"},"search":{"type":"string","description":"Also run these words through the site's own search"}},"required":["url"]}"#)
         reads("search", "Find a site's own search (OpenSearch, schema.org SearchAction, a search form or the platform's usual path) from one of its pages, run a query through it and return the result links, with the page's verdict.", r#"{"type":"object","properties":{"url":{"type":"string","description":"A page of the site, often its home page"},"query":{"type":"string","description":"The words to search for"}},"required":["url","query"]}"#)
-        reads("fetch", "Fetch one page without a browser and return it as Markdown (default), text, the main content, links, JSON (title, text, headings, links, images, meta, JSON-LD and tables) or HTML. JSON and Markdown fail on an antibot page or an HTTP error.", r#"{"type":"object","properties":{"url":{"type":"string","description":"The page, http or https"},"format":{"type":"string","enum":["markdown","text","content","links","json","html"],"description":"Default: markdown"},"select":{"type":"string","description":"CSS. Only the elements that match"},"max_chars":{"type":"integer","minimum":0,"description":"Characters to return, 0 for all. Default: 20000"}},"required":["url"]}"#)
+        reads("fetch", "Fetch one page without a browser and return it as Markdown (default), text, the main content, links, JSON (title, text, headings, links, images, meta, JSON-LD and tables), the accessibility tree (role, name and ARIA states of each element) or HTML. JSON, Markdown and accessibility fail on an antibot page or an HTTP error.", r#"{"type":"object","properties":{"url":{"type":"string","description":"The page, http or https"},"format":{"type":"string","enum":["markdown","text","content","links","json","html","accessibility"],"description":"Default: markdown"},"select":{"type":"string","description":"CSS. Only the elements that match"},"max_chars":{"type":"integer","minimum":0,"description":"Characters to return, 0 for all. Default: 20000"}},"required":["url"]}"#)
     ]
 }

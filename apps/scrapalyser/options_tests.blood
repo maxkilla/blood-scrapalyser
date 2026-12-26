@@ -100,3 +100,9 @@ test "--fail-if-blocked is for a scan" {
     assert refused(["fetch", "https://a.test", "--fail-if-blocked"])
     assert refused(["mcp", "--fail-if-blocked"])
 }
+
+test "the accessibility dump" {
+    assert run_of(["fetch", "https://a.test", "--accessibility"])?.dump is .Accessibility
+    assert run_of(["parse", "https://a.test", "--dump", "accessibility"])?.dump is .Accessibility
+    assert refused(["https://a.test", "--accessibility"])
+}

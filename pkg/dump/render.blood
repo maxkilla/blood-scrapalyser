@@ -1,10 +1,10 @@
-/// Printing a page the way Vein's `fetch` and `parse` do: as HTML, text, `textContent`, links, JSON or
-/// Markdown, all of it or only what CSS selectors match. Rewritten from Vein's `apps/vein/vein.blood`.
+/// Printing a page the way Vein's `fetch` and `parse` do: as HTML, text, `textContent`, links, JSON,
+/// Markdown or the accessibility tree, all of it or only what CSS selectors match. Rewritten from Vein's `apps/vein/vein.blood`.
 namespace dump
 
 /// What to print of a page.
 @derive(Copy, Eq)
-pub enum Dump { Html, Text, Content, Links, Json, Markdown }
+pub enum Dump { Html, Text, Content, Links, Json, Markdown, Accessibility }
 
 /// The name of a [[Dump]] on the command line, or `.None`.
 pub fn dump_named(name: str) -> Option<Dump> {
@@ -15,12 +15,13 @@ pub fn dump_named(name: str) -> Option<Dump> {
         "links" => .Some(.Links)
         "json" => .Some(.Json)
         "markdown" | "md" => .Some(.Markdown)
+        "accessibility" | "a11y" => .Some(.Accessibility)
         _ => .None
     }
 }
 
 /// Whether a dump reads the page as a reader would, so an error page or a verification page is a failure.
-pub fn reads_page(d: Dump) -> bool { d is .Json | .Markdown }
+pub fn reads_page(d: Dump) -> bool { d is .Json | .Markdown | .Accessibility }
 
 /// A page that cannot be printed as asked. The message is for people.
 pub struct Error { pub message: str }
@@ -119,6 +120,10 @@ pub fn render_tree(t: dom.DomTree, url: std.url.Url, o: Options) -> str fails { 
         fail dump_error("the response is a verification page")
     }
     if o.dump is .Json { return json_line(TitledPage { title: title_of(t), data: page_data(t, roots, url.text, base) }) }
+    if o.dump is .Accessibility {
+        let from: Vec<dom.NodeId> = if o.select is .Some(_) { roots.clone() } else { [] }
+        return accessibility_tree(t, url, from, MAX_ACCESSIBILITY)
+    }
     let out: str = ""
     for id in roots {
         match o.dump {
@@ -127,12 +132,15 @@ pub fn render_tree(t: dom.DomTree, url: std.url.Url, o: Options) -> str fails { 
             .Content => out.push(t.text_content(id))
             .Links => out.push(links_below(t, id, base) catch { selectors.SelectorError { .. } => fail dump_error("cannot read the links") })
             .Markdown => if !is_below_hidden(t, id) { out.push(markdown(t, id, base)) }
-            .Json => ()
+            .Json | .Accessibility => ()
         }
         if !out.is_empty() && !out.ends_with("\n") { out.push("\n") }
     }
     out
 }
+
+/// The accessibility tree ends after this many bytes.
+pub const MAX_ACCESSIBILITY: u64 = 4_000_000
 
 /// A walk over one page visits at most this many nodes.
 priv const MAX_STEPS: u64 = 100_000_000

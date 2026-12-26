@@ -139,6 +139,14 @@ m={x['id']:x for x in map(json.loads, sys.stdin.read().splitlines())}
 assert m[3]['result']['isError'] and 'private' in m[3]['result']['content'][0]['text'], m[3]
 " || fail "mcp keeps the private network guard: $out"
 
+# The accessibility tree, through fetch and parse.
+out=$("$bin" fetch "$base/shop" --allow-private-network --accessibility)
+printf '%s\n' "$out" | grep -q '^  - banner$' || fail "accessibility banner: $out"
+printf '%s\n' "$out" | grep -q '^      - searchbox' || fail "accessibility searchbox: $out"
+out=$(printf '<nav aria-label=Main><a href=/tea>Tea</a></nav>' | "$bin" parse https://shop.test/ --dump accessibility)
+printf '%s\n' "$out" | grep -qx '  - navigation "Main"' || fail "accessibility via parse: $out"
+printf '%s\n' "$out" | grep -qx '    - link "Tea" url="https://shop.test/tea"' || fail "accessibility link: $out"
+
 # fetch and parse: one page as html, text, links, JSON or Markdown.
 out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --dump links --select main)
 [ "$out" = "$(printf '%s\n' "$base/p/1" "$base/p/2" "$base/find?q=x&page=2")" ] || fail "fetch links: $out"

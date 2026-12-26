@@ -62,15 +62,16 @@ output.
 
 | Page option | What it does |
 |---|---|
-| `--dump html\|text\|content\|links\|json\|markdown` | Parsed HTML (default), visible text, DOM `textContent`, links, JSON or Markdown |
+| `--dump html\|text\|content\|links\|json\|markdown\|accessibility` | Parsed HTML (default), visible text, DOM `textContent`, links, JSON, Markdown or the accessibility tree |
 | `--json` | The page as one JSON value. Same as `--dump json` |
 | `--markdown` | Markdown. Same as `--dump markdown` |
+| `--accessibility` | The accessibility tree: role, name, ARIA states and tabindex of each element. Same as `--dump accessibility` |
 | `--select CSS` | Print only the elements that match |
 | `--require CSS` | Fail before printing if no element matches |
 | `--output FILE`, `-o FILE` | Write to a file |
 
-`fetch` also takes `--proxy`, `--timeout`, `--user-agent` and `--allow-private-network`. JSON and
-Markdown treat an HTTP error or an antibot page as a failure (exit 1); the other formats print the
+`fetch` also takes `--proxy`, `--timeout`, `--user-agent` and `--allow-private-network`. JSON,
+Markdown and accessibility treat an HTTP error or an antibot page as a failure (exit 1); the other formats print the
 page and warn on standard error. The text, Markdown and JSON code in `pkg/dump` is Vein's, under its
 licence (see `LICENSE-vein` and `NOTICE-vein`).
 
@@ -85,7 +86,7 @@ before it spends a browser on a site. It takes `--proxy`, `--timeout`, `--user-a
 |---|---|---|
 | `scan` | `url`, optional `search` | The JSON report, ending in `verdict.strategy` with its reasons |
 | `search` | `url`, `query` | The site's own search results, with the page's verdict |
-| `fetch` | `url`, optional `format` (`markdown` by default, `text`, `content`, `links`, `json`, `html`), `select`, `max_chars` (20000 by default, 0 for all) | The page without a browser |
+| `fetch` | `url`, optional `format` (`markdown` by default, `text`, `content`, `links`, `json`, `accessibility`, `html`), `select`, `max_chars` (20000 by default, 0 for all) | The page without a browser |
 
 ```json
 { "mcpServers": { "scrapalyser": { "command": "/usr/local/bin/scrapalyser", "args": ["mcp"] } } }

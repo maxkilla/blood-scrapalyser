@@ -39,15 +39,18 @@ Options:
   --help                    print this help
 
 Page options, for fetch and parse:
-  --dump FORMAT             html (default), text, content, links, json or markdown
+  --dump FORMAT             html (default), text, content, links, json, markdown or
+                            accessibility
   --json                    the page as one JSON value: title, text, headings, links,
                             images, meta, JSON-LD and tables. Same as --dump json
   --markdown                the page as Markdown. Same as --dump markdown
+  --accessibility           the accessibility tree: role, name, ARIA states and tabindex
+                            of each element. Same as --dump accessibility
   --select CSS              print only the elements that match
   --require CSS             fail before printing if no element matches
   --output FILE, -o FILE    write to FILE instead of standard output
   fetch also takes --proxy, --timeout, --user-agent and --allow-private-network.
-  JSON and Markdown treat HTTP errors and antibot pages as failures; the other
+  JSON, Markdown and accessibility treat HTTP errors and antibot pages as failures; the other
   formats print the page and warn.
 
 Exit status: 0 on success, 1 on failure, 2 for a command line error, 3 when
@@ -104,7 +107,7 @@ priv fn takes_value(flag: str) -> bool {
 
 /// Options that only fetch and parse take, and those that only a scan takes.
 priv fn page_only(flag: str) -> bool {
-    flag == "--dump" || flag == "--markdown" || flag == "--select" || flag == "--require" || flag == "--output"
+    flag == "--dump" || flag == "--markdown" || flag == "--accessibility" || flag == "--select" || flag == "--require" || flag == "--output"
 }
 priv fn scan_only(flag: str) -> bool {
     flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers" || flag == "--fail-if-blocked"
@@ -170,8 +173,9 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                 "--version" => return .Version
                 "--json" => { o.json = true; o.dump = .Json }
                 "--markdown" => o.dump = .Markdown
+                "--accessibility" => o.dump = .Accessibility
                 "--dump" => {
-                    let .Some(d) = dump.dump_named(v) else { fail usage("--dump takes html, text, content, links, json or markdown") }
+                    let .Some(d) = dump.dump_named(v) else { fail usage("--dump takes html, text, content, links, json, markdown or accessibility") }
                     o.dump = d
                 }
                 "--select" => { if v.trim().is_empty() { fail usage("--select needs a CSS selector") }; o.select = .Some(v.clone()) }
