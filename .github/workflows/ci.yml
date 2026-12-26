@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood (version pinned in workspace.blood)
+        run: |
+          ver=$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)
+          echo "Blood $ver"
+          curl -fsSL -o /tmp/install.sh "https://github.com/anomalyco/blood/raw/v$ver/tools/install/install.sh"
+          sh /tmp/install.sh --version "$ver"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - run: blood --version
+      - run: blood check
+      - run: blood lint pkg/scrapalyser apps/scrapalyser
+      - run: blood test
+      - run: blood build scrapapp.main -o /tmp/scrapalyser
+      - name: Integration test against a local site
+        run: sh apps/scrapalyser/testdata/integration.sh
+        env:
+          SCRAPALYSER_BIN: /tmp/scrapalyser
