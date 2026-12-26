@@ -12,5 +12,11 @@ Package {
             c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra"]
             libs: ["ssl", "crypto"]
         }
+        macos: Link {
+            c_sources: ["shim.c", "lookup.c"]
+            c_flags: ["-std=c11", "-O2", "-Wall", "-Wextra", "-I/opt/homebrew/include"]
+            libs: ["ssl", "crypto"]
+            ld_flags: ["-L/opt/homebrew/lib", "-L/usr/local/lib"]
+        }
     }
 }

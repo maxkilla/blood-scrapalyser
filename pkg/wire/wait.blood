@@ -28,10 +28,10 @@ pub fn Cancel.cancel(c: Cancel) needs { Native } {
 
 pub fn Cancel.is_cancelled(c: Cancel) -> bool { c.raised.with { flag => flag.load(.Acquire) } }
 
-pub fn Cancel.close(move c: Cancel) needs { std.sys.Net } {
+pub fn Cancel.close(move c: Cancel) needs { Native } {
     let Cancel { raised, event } = c
     Shared.release_atomic(move raised)
-    Shared.release_with(move event) { move fd => std.sys.Net.close_quiet(move fd) }
+    Shared.release_with(move event) { move fd => Native.event_close(std.os.into_raw(move fd)) }
 }
 
 /// An event that wakes one task.
@@ -57,7 +57,7 @@ priv struct Watch {
     writing: bool
 }
 
-priv fn new_waiter(timeout: Option<std.time.Duration>, move cancel: Option<Cancel>) -> Waiter needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Error } {
+priv fn new_waiter(timeout: Option<std.time.Duration>, move cancel: Option<Cancel>) -> Waiter needs { std.sys.Poll, std.sys.Clock, Native } fails { Error } {
     let deadline: Option<u64> = match timeout {
         .Some(d) => .Some(std.sys.Clock.now() + std.num.max(d.ns, 0).to_u64())
         .None => .None
@@ -77,13 +77,13 @@ priv fn new_waiter(timeout: Option<std.time.Duration>, move cancel: Option<Cance
     }
 }
 
-priv fn close_waiter(move w: Waiter) needs { std.sys.Net, std.sys.Poll } {
+priv fn close_waiter(move w: Waiter) needs { std.sys.Poll, Native } {
     let Waiter { poller, cancel, .. } = w
     if (try std.sys.Poll.close(mut poller)) is .Err(_) { return close_cancel(move cancel) }
     close_cancel(move cancel)
 }
 
-priv fn close_cancel(move cancel: Option<Cancel>) needs { std.sys.Net } {
+priv fn close_cancel(move cancel: Option<Cancel>) needs { Native } {
     if move cancel is .Some(c) { Cancel.close(move c) }
 }
 

@@ -202,7 +202,7 @@ priv fn close_http2(move x: Http2, mut w: Waiter) needs { Services } {
         s.since = std.sys.Clock.now()
     }
     unwatch(mut w, raw_fd(bell))
-    std.sys.Net.close_quiet(move bell)
+    Native.event_close(std.os.into_raw(move bell))
     release_session(move session)
 }
 

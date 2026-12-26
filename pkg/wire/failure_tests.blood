@@ -273,7 +273,7 @@ test "the limit on the body holds, and gives what it allows" {
     }
 }
 
-priv fn cancel_soon(c: Cancel) needs { Native, std.sys.Net, std.sys.Clock } {
+priv fn cancel_soon(c: Cancel) needs { Native, std.sys.Clock } {
     let own = c.share()
     std.sys.Clock.sleep(std.time.millis(80))
     own.cancel()

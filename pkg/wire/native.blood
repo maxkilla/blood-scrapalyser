@@ -18,6 +18,7 @@ pub shareable extern service Native {
     priv fn tls_error(session: u64, mut out: [u8]) -> u64 = "vwire_tls_error";
     priv fn event_new() -> i32 = "vwire_event_new";
     priv fn event_raise(event: i32) = "vwire_event_raise";
+    priv fn event_close(event: i32) = "vwire_event_close";
     priv fn lookup_start(host: [u8]) -> u64 = "vwire_lookup_start";
     priv fn lookup_event(lookup: u64) -> i32 = "vwire_lookup_event";
     priv fn lookup_addresses(lookup: u64, mut out: [u8]) -> i32 = "vwire_lookup_addresses";

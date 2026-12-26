@@ -21,7 +21,7 @@ priv fn join_a_dying_session(c: Client, key: str, req: Request, mut w: Waiter) -
             }
         }
         .Open { .. } | .Wait => {
-            std.sys.Net.close_quiet(move bell)
+            Native.event_close(std.os.into_raw(move bell))
             "no session"
         }
     }

@@ -8,6 +8,8 @@ limits and login walls.
 
 - [Blood 0.0.23](https://github.com/anomalyco/blood) — the programming language and build tool
 - [clang/lld](https://llvm.org/) — for native builds
+- [OpenSSL](https://www.openssl.org/) — `libssl`/`libcrypto` and their headers, for the HTTP client's TLS
+  (Homebrew `openssl` on macOS, `libssl-dev` on Debian/Ubuntu)
 - [python3](https://www.python.org/) — for integration tests
 
 ## Build

@@ -14,18 +14,103 @@
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__linux__)
 #include <sys/eventfd.h>
+#else
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#endif
 #include <unistd.h>
 
 // Chrome runs 64 at once.
 enum { MAX_WANTED = 64, MAX_THREADS = 256 };
 
-// An event that stays raised. Returns -1 when the process is out of descriptors.
+// An event that stays raised. Reading from it lowers it again, and it never blocks. Returns -1 when the
+// process is out of descriptors. Close it with vwire_event_close.
+#if defined(__linux__)
 int32_t vwire_event_new(void) { return eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK); }
 
 void vwire_event_raise(int32_t fd) { (void)!eventfd_write(fd, 1); }
+
+void vwire_event_close(int32_t fd) {
+  if (fd >= 0) close(fd);
+}
+#else
+// macOS and the other systems without eventfd: a pipe carries one byte in its place. Only its read end is
+// handed out, so the write end is kept here, to raise the event and to close both ends together.
+struct bell {
+  struct bell *next;  // in `bells`
+  int read_fd;
+  int write_fd;
+};
+
+// Guards `bells`. A raise comes from the thread that rings the bell, which is not the one that waits.
+static pthread_mutex_t bell_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct bell *bells;
+
+// Makes `fd` non-blocking and close-on-exec, the way eventfd is made.
+static bool ready_fd(int fd) {
+  int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return false;
+  return fcntl(fd, F_SETFD, FD_CLOEXEC) == 0;
+}
+
+int32_t vwire_event_new(void) {
+  int fds[2];
+  if (pipe(fds) != 0) return -1;
+  if (!ready_fd(fds[0]) || !ready_fd(fds[1])) {
+    close(fds[0]);
+    close(fds[1]);
+    return -1;
+  }
+  struct bell *b = malloc(sizeof *b);
+  if (!b) {
+    close(fds[0]);
+    close(fds[1]);
+    return -1;
+  }
+  b->read_fd = fds[0];
+  b->write_fd = fds[1];
+  pthread_mutex_lock(&bell_lock);
+  b->next = bells;
+  bells = b;
+  pthread_mutex_unlock(&bell_lock);
+  return fds[0];
+}
+
+void vwire_event_raise(int32_t fd) {
+  const uint8_t one = 1;
+  pthread_mutex_lock(&bell_lock);
+  for (struct bell *b = bells; b; b = b->next) {
+    if (b->read_fd != fd) continue;
+    // A byte that already waits is the whole raise: one read lowers the event, however many raised it.
+    int waiting = 0;
+    if (ioctl(fd, FIONREAD, &waiting) != 0 || waiting <= 0) (void)!write(b->write_fd, &one, 1);
+    break;
+  }
+  pthread_mutex_unlock(&bell_lock);
+}
+
+void vwire_event_close(int32_t fd) {
+  if (fd < 0) return;
+  pthread_mutex_lock(&bell_lock);
+  struct bell **at = &bells;
+  while (*at && (*at)->read_fd != fd) at = &(*at)->next;
+  struct bell *b = *at;
+  if (b) {
+    *at = b->next;
+    close(b->read_fd);
+    close(b->write_fd);
+    free(b);
+  }
+  pthread_mutex_unlock(&bell_lock);
+  // A descriptor this side never made a bell for is simply closed.
+  if (!b) close(fd);
+}
+#endif
 
 struct lookup {
   struct lookup *next;  // in `open_lookups`
@@ -51,7 +136,7 @@ static struct lookup *lookup_of(uint64_t raw) { return (struct lookup *)(uintptr
 
 static void dispose(struct lookup *l) {
   if (l->result) freeaddrinfo(l->result);
-  if (l->done >= 0) close(l->done);
+  if (l->done >= 0) vwire_event_close(l->done);
   free(l);
 }
 
@@ -174,7 +259,16 @@ int32_t vwire_lookup_addresses(uint64_t raw, uint8_t *out, size_t room) {
 size_t vwire_lookup_error(uint64_t raw, uint8_t *out, size_t room) {
   struct lookup *l = lookup_of(raw);
   char system[128];
-  const char *text = l->code == EAI_SYSTEM ? strerror_r(l->system_error, system, sizeof system) : gai_strerror(l->code);
+  const char *text = gai_strerror(l->code);
+  if (l->code == EAI_SYSTEM) {
+#if defined(__GLIBC__)
+    text = strerror_r(l->system_error, system, sizeof system);
+#else
+    // BSD and macOS word it the other way: it fills the buffer and says whether it could.
+    if (strerror_r(l->system_error, system, sizeof system) != 0) snprintf(system, sizeof system, "error %d", l->system_error);
+    text = system;
+#endif
+  }
   size_t n = strlen(text);
   if (n > room) n = room;
   if (n) memcpy(out, text, n);

@@ -159,7 +159,7 @@ priv fn one_try(c: Client, req: Request, fresh: bool, mut w: Waiter) -> Answer n
     let bell = new_bell()?
     match move try join_or_open(c, key, url, proxy, bell, mut w) {
         .Ok(.Alone { conn }) => {
-            std.sys.Net.close_quiet(move bell)
+            Native.event_close(std.os.into_raw(move bell))
             ask_http1(move conn, req, via, key, false, mut w)?
         }
         .Ok(.Together { session }) => {
@@ -177,7 +177,7 @@ priv fn one_try(c: Client, req: Request, fresh: bool, mut w: Waiter) -> Answer n
             }
         }
         .Err(e) => {
-            std.sys.Net.close_quiet(move bell)
+            Native.event_close(std.os.into_raw(move bell))
             fail e
         }
     }
