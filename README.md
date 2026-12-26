@@ -31,6 +31,7 @@ From `USAGE`:
 | Flag | Description |
 |------|-------------|
 | `--json` | Print JSON instead of the text report |
+| `--search QUERY` | Find the site's own search and run QUERY through it; results go in the report |
 | `--proxy URL` | Send requests through a proxy (`$SCRAPALYSER_PROXY` env var) |
 | `--timeout SEC` | Time limit for each URL, page and side requests (default: 30) |
 | `--workers N` | URLs scanned at the same time (default: 4) |
@@ -40,6 +41,36 @@ From `USAGE`:
 | `--allow-private-network` | Allow private and loopback addresses |
 | `--version` | Print the version |
 | `--help` | Print this help |
+
+## Searching a site (for agents)
+
+`--search QUERY` lets an agent get something from a site in one call, with no browser: after the
+scan, scrapalyser finds the site's own search and runs the query through it.
+
+```bash
+/tmp/scrapalyser https://shop.example/ --search "brake pads" --json
+```
+
+It looks for a search in this order and tries at most 3: an OpenSearch description
+(`<link rel="search">`), a schema.org `SearchAction` in JSON-LD, a GET search form on the page,
+then the platform's usual search path for the detected technology (WordPress `/?s=`, Shopify
+`/search?q=`, Drupal, Joomla, Webflow). POST forms and search boxes that only work with
+JavaScript are not run.
+
+The report gains a `search` object (`null` without `--search`):
+
+| Key | Meaning |
+|-----|---------|
+| `outcome` | `ok`, `no_results`, `no_search_found`, `blocked` or `failed` |
+| `source` | `opensearch`, `schema_org`, `form` or `platform` |
+| `search_url` | The search request that gave the outcome |
+| `status` | Its HTTP status |
+| `js_required` | Whether the result page looks like it needs JavaScript |
+| `results` | Up to 25 `{title, url}` result links on the same site, outside navigation |
+| `tried` | Every search request made, with its status, hit count and any error |
+| `error` | Why there are no results, for `no_search_found`, `blocked` and `failed` |
+
+The exit code stays 0 when the page was scanned; read `search.outcome` for the search itself.
 
 ## Proxy and private-network behaviour
 

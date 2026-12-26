@@ -12,6 +12,17 @@ PAGES = {
   "/old": (301, {"Location": "/"}, b""),
   "/account": (302, {"Location": "/login?next=/account"}, b""),
   "/login": (200, {"Content-Type": "text/html"}, b'<form><input name=u><input type=password></form>'),
+  "/shop": (200, {"Content-Type": "text/html"},
+        b'<html><head><title>Parts shop</title></head><body><header><a href="/">Home</a>'
+        b'<form role="search" action="/find"><input type="hidden" name="lang" value="en"><input type="search" name="q"></form></header>'
+        b'<main><p>Welcome to the parts shop.</p></main></body></html>'),
+  "/os": (200, {"Content-Type": "text/html"},
+        b'<html><head><link rel="search" type="application/opensearchdescription+xml" href="/opensearch.xml" title="Parts">'
+        b'</head><body><p>Search us from your browser bar.</p></body></html>'),
+  "/opensearch.xml": (200, {"Content-Type": "application/opensearchdescription+xml"},
+        b'<?xml version="1.0"?><OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/"><ShortName>Parts</ShortName>'
+        b'<Url type="text/html" template="http://127.0.0.1:8765/find?q={searchTerms}&amp;lang=en&amp;from=os"/></OpenSearchDescription>'),
+  "/blockedsearch": (200, {"Content-Type": "text/html"}, b'<form action="/blocked"><input type="search" name="q"></form>'),
   "/blocked": (403, {"Content-Type": "text/html", "cf-ray": "8abc-SJC", "Server": "cloudflare"}, b"<title>Attention Required!</title>error code: 1020"),
 }
 class H(http.server.BaseHTTPRequestHandler):
@@ -19,6 +30,17 @@ class H(http.server.BaseHTTPRequestHandler):
         p = self.path
         if p.startswith('/slow'):
             import time; time.sleep(2); p = '/'
+        if p.startswith('/blocked?'):
+            p = '/blocked'
+        if p.startswith('/find?'):
+            from urllib.parse import urlsplit, parse_qs
+            q = parse_qs(urlsplit(p).query).get('q', [''])[0]
+            items = [] if q == 'nothing' else [('/p/1', q + ' front'), ('/p/2', q + ' rear')]
+            links = ''.join('<li><a href="%s">%s</a></li>' % (h, t.replace('<', '')) for h, t in items)
+            body = ('<html><body><nav><a href="/shop">Shop home</a></nav><main><h1>Results</h1><ul>%s</ul>'
+                    '<a href="/find?q=x&page=2">Next</a></main><footer><a href="/about">About us</a></footer></body></html>' % links).encode()
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.wfile.write(body); return
         if p not in PAGES:
             self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
         code, hdrs, body = PAGES[p]

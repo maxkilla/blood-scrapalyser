@@ -67,3 +67,22 @@ test "a missing js answer on an unblocked page reads unknown" {
 test "crawl delays print like python floats" {
     assert show_delay(5.0) == "5.0" && show_delay(2.5) == "2.5"
 }
+
+test "a search section prints after the report" {
+    let r = Report {
+        url: "https://a.test/", scanned_at: "2026-12-26T14:00:00Z", status: 200, blocked: false, blocking: .None
+        antibot: AntibotInfo { detected: false, name: .None, all: [] }, technology: .Some("WordPress"), js_required: .Some(false)
+        api: .None, embedded_data: .None, robots_txt: .None, sitemap: .None
+        rate_limit: RateLimitInfo { detected: false, limit: .None, remaining: .None, reset: .None, retry_after: .None, policy: .None, headers: [] }
+        login_wall: .None, proxy: .None
+    }
+    let s = search_info("pads", SEARCH_OK, .None)
+    s.source = .Some("form")
+    s.search_url = .Some("https://a.test/?s=pads")
+    s.results = [SearchHit { title: "Brake pads", url: "https://a.test/p/1" }]
+    r.search = .Some(s)
+    let text = render_text(r)
+    assert text.ends_with("Proxy: none\nSearch \"pads\": ok via form (https://a.test/?s=pads), 1 results\n  1. Brake pads - https://a.test/p/1")
+    r.search = .Some(search_info("pads", SEARCH_NOT_FOUND, .Some("nothing found")))
+    assert render_text(r).ends_with("Search \"pads\": no_search_found: nothing found")
+}

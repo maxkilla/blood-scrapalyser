@@ -12,6 +12,9 @@ sitemaps, rate limits and login walls.
 
 Options:
   --json                    print JSON instead of the text report
+  --search QUERY            find the site's own search (OpenSearch, schema.org, a search
+                            form or the platform's usual path), run QUERY through it and
+                            add the result links to the report, under "search" in JSON
   --proxy URL               send requests through a proxy (default: $$SCRAPALYSER_PROXY)
   --timeout SEC             time limit for each URL, page and side requests (default: 30)
   --workers N               URLs scanned at the same time (default: 4)
@@ -27,6 +30,8 @@ Options:
 pub struct Options {
     pub urls: Vec<str> = []
     pub json: bool = false
+    /// What to search the site for.
+    pub search: Option<str> = .None
     /// The setting as given, which may hold a password.
     pub proxy: Option<str> = .None
     pub timeout_s: f64 = 30.0
@@ -50,7 +55,7 @@ priv fn usage(message: str) -> UsageError { UsageError { message: message.clone(
 
 /// Options that take a value.
 priv fn takes_value(flag: str) -> bool {
-    flag == "--proxy" || flag == "--timeout" || flag == "--workers" || flag == "--save" || flag == "--save-dir" || flag == "--user-agent"
+    flag == "--proxy" || flag == "--timeout" || flag == "--workers" || flag == "--save" || flag == "--save-dir" || flag == "--user-agent" || flag == "--search"
 }
 
 /// Reads the arguments after the program's name. `env_proxy` is `$SCRAPALYSER_PROXY`, used without `--proxy`.
@@ -96,6 +101,10 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                 "--save" => o.save = .Some(v)
                 "--save-dir" => o.save_dir = .Some(v)
                 "--user-agent" => o.user_agent = v
+                "--search" => {
+                    if v.trim().is_empty() { fail usage("--search needs some words to search for") }
+                    o.search = .Some(v.trim())
+                }
                 "--timeout" => {
                     let t = std.num.parse_f64(v.trim()) catch { std.Malformed { .. } => fail usage("--timeout must be a number of seconds") }
                     if !(t > 0.0) || t > 86_400.0 { fail usage("--timeout must be more than 0 and at most 86400") }

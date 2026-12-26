@@ -62,3 +62,12 @@ test "proxy servers lose their login" {
     assert proxy_server("socks5h://u:p@10.0.0.1:1080") == "socks5h://10.0.0.1:1080"
     assert hide_password("connect to user:secret@proxy.test failed", .Some("http://user:secret@proxy.test:3128")) == "connect to user:***@proxy.test failed"
 }
+
+test "search takes the words to look for" {
+    let o = run_of(["https://a.test", "--search", " brake pads "])?
+    assert o.search is .Some("brake pads") && o.urls == ["https://a.test"]
+    assert run_of(["--search=rotors", "https://a.test"])?.search is .Some("rotors")
+    assert run_of(["https://a.test"])?.search is .None
+    assert refused(["https://a.test", "--search", "  "])
+    assert refused(["https://a.test", "--search"])
+}

@@ -52,6 +52,9 @@ priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
     }
     let report = scrapalyser.scan(input)
     if o.proxy is .Some(p) { report.proxy = .Some(proxy_server(p)) }
+    if o.search is .Some(query) {
+        report.search = .Some(search_site(client, deadline, o, input.tree, input.final_url, report, mut jar, query))
+    }
     .Report(report)
 }
 
