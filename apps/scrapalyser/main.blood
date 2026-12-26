@@ -11,11 +11,16 @@ pub fn main() -> u8 {
             .Ok(.Run(asked)) => {
                 let o = asked.clone()
                 if ssrf.env_allows_private_network() { o.allow_private = true }
-                // Behind a proxy the only name looked up here is the proxy's own, which the user chose.
-                if o.allow_private || o.proxy.is_some() {
+                // When a proxy is used, the GuardedProxy layer protects targets while
+                // allowing the proxy's own host to be private. Without a proxy or with
+                // --allow-private-network, use the normal Guarded layer.
+                if o.allow_private {
                     provide { wire.Services, wire.Resolver.System } { run(o) }
                 } else {
-                    provide { wire.Services, Guarded } { run(o) }
+                    match o.proxy {
+                        .Some(p) => match try wire.Proxy.parse(p) { .Ok(px) => provide { wire.Services, GuardedProxy(px.host) } { run(o) }, .Err(_) => provide { wire.Services, Guarded } { run(o) } },
+                        .None => provide { wire.Services, Guarded } { run(o) }
+                    }
                 }
             }
         }
@@ -28,7 +33,7 @@ priv fn print(text: str) -> u8 needs { std.sys.Stdio } {
 
 /// One URL from start to report. The deadline starts here, when the scan begins.
 priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
-    needs { wire.Services, wire.Resolver, std.sys.Random } {
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.Random } {
     let scanned_at = std.time.format_rfc3339(std.sys.Clock.wall())
     let deadline = std.sys.Clock.now() + (o.timeout_s * 1_000_000_000.0).to_u64()
     let made = try net.CookieJar.new()
@@ -51,7 +56,7 @@ priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
 }
 
 priv fn run(o: Options) -> u8
-    needs { wire.Services, wire.Resolver, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks } {
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks } {
     let proxy: Option<wire.Proxy> = match o.proxy {
         .Some(text) => match try wire.Proxy.parse(text) { .Ok(p) => .Some(p.clone()), .Err(_) => .None }
         .None => .None

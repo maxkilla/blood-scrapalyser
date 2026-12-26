@@ -54,7 +54,7 @@ pub fn gunzip_peek(raw: Vec<u8>) -> Option<str> {
 
 /// One side GET. Any failure gives the placeholder with status 0; it never fails the scan.
 priv fn side_get(client: wire.Client, deadline_ns: u64, o: Options, url_text: str, jar: net.CookieJar, whole: bool) -> scrapalyser.SidePage
-    needs { wire.Services, wire.Resolver } {
+    needs { wire.Services, wire.Resolver, std.sys.Dns } {
     let first = try std.url.parse(url_text)
     let .Ok(start) = first else { return placeholder(url_text) }
     let url = start.clone()
@@ -62,6 +62,12 @@ priv fn side_get(client: wire.Client, deadline_ns: u64, o: Options, url_text: st
     loop {
         if url.scheme != "http" && url.scheme != "https" { return placeholder(url_text) }
         if (try refuse_private_host(o, url)).is_err() { return placeholder(url_text) }
+        // When going through a proxy whose scheme resolves remotely, do a local DNS
+        // lookup and refuse any forbidden address. This is in addition to
+        // refuse_private_host which handles literal private IPs and localhost.
+        if o.proxy is .Some(_) && !o.allow_private {
+            if (try refuse_remote_resolved_target(o, url)).is_err() { return placeholder(url_text) }
+        }
         let made = try new_request(url, o, jar, deadline_ns, SIDE_CAP_NS, if whole { MAX_ROBOTS } else { GZIP_PEEK })
         let .Ok(request) = made else { return placeholder(url_text) }
         let sent = try client.send(request)
@@ -116,7 +122,7 @@ priv fn resolve_on(origin: std.url.Url, reference: str) -> Option<str> {
 
 /// robots.txt (at most 2 requests) then the sitemap candidates (at most 15).
 pub fn side_phase(client: wire.Client, deadline_ns: u64, o: Options, final_url: std.url.Url, jar: net.CookieJar) -> SideResults
-    needs { wire.Services, wire.Resolver } {
+    needs { wire.Services, wire.Resolver, std.sys.Dns } {
     let r = no_side_results()
     let origin_text = origin_of(final_url)
     let parsed = try std.url.parse(origin_text)
