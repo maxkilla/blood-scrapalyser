@@ -316,7 +316,7 @@ need `xattr -d com.apple.quarantine sitescry` after a download in a browser.
 
 ## Build from source
 
-You need [Blood 0.0.23](https://github.com/anomalyco/blood), clang/lld, OpenSSL with its headers
+You need [Blood 0.0.24](https://github.com/anomalyco/blood), clang/lld, OpenSSL with its headers
 (Homebrew `openssl@3` on macOS, `libssl-dev` on Debian and Ubuntu) and Python 3 for the
 integration test.
 
