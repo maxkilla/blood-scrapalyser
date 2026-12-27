@@ -57,17 +57,15 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: OpenSSL from Homebrew, linked statically
-        # pkg/wire links -lssl from /opt/homebrew/lib, where the linker prefers a dylib. With every
-        # OpenSSL unlinked from there, it finds openssl@3's static libraries in LIBRARY_PATH.
+        # pkg/wire compiles against /opt/homebrew/include and links -lssl from /opt/homebrew/lib.
+        # Only openssl@3 is linked there, without its dylibs, so the linker takes the static
+        # libraries and the binary runs on a Mac without Homebrew.
         run: |
           for f in $(brew list --formula | grep -E '^openssl(@|$)'); do brew unlink "$f" || true; done
           brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
-          brew unlink openssl@3 || true
-          ssl=$(brew --prefix openssl@3)
-          mkdir -p /tmp/ssl-static
-          ln -sf "$ssl/lib/libssl.a" "$ssl/lib/libcrypto.a" /tmp/ssl-static/
-          echo "CPATH=$ssl/include" >> "$GITHUB_ENV"
-          echo "LIBRARY_PATH=/tmp/ssl-static" >> "$GITHUB_ENV"
+          brew link --force --overwrite openssl@3
+          rm -f /opt/homebrew/lib/libssl*.dylib /opt/homebrew/lib/libcrypto*.dylib
+          ls -l /opt/homebrew/lib/libssl* /opt/homebrew/lib/libcrypto* /opt/homebrew/include/openssl/ssl.h
 
       - run: blood --version
       - run: blood test pkg/scrapalyser pkg/suffix pkg/dump pkg/mcp apps/scrapalyser
