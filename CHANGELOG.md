@@ -3,9 +3,6 @@
 ## Unreleased
 
 ### Scanning
-- Platform APIs: on Shopify, WordPress, WooCommerce, Ghost, Drupal and Squarespace, the public
-  JSON API is tried, and when it answers the verdict is `platform_api` ("use the platform API"),
-  naming the endpoint. Ghost and Squarespace are new technologies.
 
 ## v0.1.0
 

@@ -20,7 +20,7 @@ echo "$out" | grep -qx "Final URL: $base/ (1 redirect: 301 $base/old)" || fail "
 echo "$out" | grep -q "^Response time: [0-9]* ms (first byte [0-9]* ms)$" || fail "timing: $out"
 echo "$out" | grep -qx "Technology: Next.js" || fail "technology"
 echo "$out" | grep -qx "API endpoints: https://api.shop.test/v1/items" || fail "api"
-echo "$out" | grep -qx "robots.txt: allowed (crawl-delay: 2.0)" || fail "robots"
+echo "$out" | grep -qx "robots.txt: allowed for / (crawl-delay: 2.0)" || fail "robots"
 echo "$out" | grep -qx "Sitemap: $base/sitemap-products.xml (1 valid, 2 declared in robots)" || fail "sitemap"
 echo "$out" | grep -qx "Rate limit: detected (limit: 60, remaining: none, reset: none, retry-after: none, policy: none)" || fail "rate limit"
 

@@ -24,7 +24,7 @@ Technology: Next.js
 JS required: true
 API endpoints: https://api.shop.test/v1/items
 Embedded data: JSON-LD (schema.org), Next.js (__NEXT_DATA__)
-robots.txt: allowed (crawl-delay: 2.0)
+robots.txt: allowed for / (crawl-delay: 2.0)
 Sitemap: https://shop.example/sitemap-products.xml (1 valid, 2 declared in robots)
 Rate limit: detected (limit: 60, remaining: none, reset: none, retry-after: none, policy: none)
 Login wall: none (login available: true)

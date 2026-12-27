@@ -15,7 +15,7 @@ test "a full text report" {
         "JS required: true",
         "API endpoints: none",
         "Embedded data: Next.js (__NEXT_DATA__)",
-        "robots.txt: allowed (crawl-delay: 5.0)",
+        "robots.txt: allowed for /products/1 (crawl-delay: 5.0)",
         "Sitemap: https://shop.test/sitemap.xml (1 valid, 1 declared in robots)",
         "Rate limit: detected (limit: 60, remaining: none, reset: none, retry-after: none, policy: none)",
         "Login wall: none (login available: true)",

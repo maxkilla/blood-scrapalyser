@@ -92,7 +92,8 @@ pub fn decide(r: Report) -> Verdict {
         reasons.push("the site sends rate limit headers${match r.rate_limit.limit { .Some(l) => " (limit $l)", .None => "" }}")
     }
     if r.robots_txt is .Some(rb) && rb.allowed is .Some(false) {
-        reasons.push("robots.txt disallows this path")
+        let what = match rb.path { .Some(p) => p.clone(), .None => "this path" }
+        reasons.push("robots.txt disallows $what${match rb.rule { .Some(rule) => " ($rule)", .None => "" }}")
     }
     if strategy == STRATEGY_STATIC && reasons.is_empty() { reasons.push("plain HTML with no protection in the way") }
     Verdict { strategy, reasons }

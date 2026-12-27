@@ -41,7 +41,17 @@ pub struct RateLimitInfo {
 pub struct LoginWallInfo { pub detected: bool, @std.Json(rename: "type") pub kind: Option<str>, pub login_available: bool }
 
 @derive(std.Json)
-pub struct RobotsInfo { pub found: bool, pub url: Option<str>, pub allowed: Option<bool>, pub crawl_delay: Option<f64> }
+pub struct RobotsInfo {
+    pub found: bool
+    pub url: Option<str>
+    /// Whether the rules for `*` allow `path`.
+    pub allowed: Option<bool>
+    pub crawl_delay: Option<f64>
+    /// The scanned page's path and query, after redirects: what `allowed` is about.
+    pub path: Option<str> = .None
+    /// The rule that decided, such as "Disallow: /private"; null when no rule matches the path.
+    pub rule: Option<str> = .None
+}
 
 /// One sitemap request and what came back.
 @derive(std.Json)

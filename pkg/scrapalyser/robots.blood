@@ -88,21 +88,19 @@ priv fn robots_path_of(url: str) -> str {
     }
 }
 
-/// Whether rules allow `path`: the longest matching pattern wins, Allow on ties, allowed when none match.
-priv fn allowed_by(rules: Vec<RobotsRule>, path: str) -> bool {
-    let best_len: u64 = 0
-    let best_allow = true
-    let any = false
+/// The rule that decides `path`: the longest matching pattern wins, Allow on ties. None matching
+/// allows it.
+priv fn deciding_rule(rules: Vec<RobotsRule>, path: str) -> Option<RobotsRule> {
+    let best: Option<RobotsRule> = .None
     for r in rules {
         if !robots_pattern_matches(r.pattern, path) { continue }
-        let n = r.pattern.len()
-        if !any || n > best_len || (n == best_len && r.allow) {
-            best_len = n
-            best_allow = r.allow
-            any = true
+        let wins = match best {
+            .None => true
+            .Some(b) => r.pattern.len() > b.pattern.len() || (r.pattern.len() == b.pattern.len() && r.allow && !b.allow)
         }
+        if wins { best = .Some(RobotsRule { allow: r.allow, pattern: r.pattern.clone() }) }
     }
-    best_allow
+    best
 }
 
 priv fn robots_found(page: Option<SidePage>) -> bool {
@@ -117,7 +115,11 @@ pub fn evaluate_robots(robots: Option<SidePage>, final_url: str) -> RobotsInfo {
     if !robots_found(robots) { return RobotsInfo { found: false, url: .None, allowed: .None, crawl_delay: .None } }
     let .Some(page) = robots else { return RobotsInfo { found: false, url: .None, allowed: .None, crawl_delay: .None } }
     let (rules, delay) = star_groups(page.text)
-    RobotsInfo { found: true, url: .Some(page.url.clone()), allowed: .Some(allowed_by(rules, robots_path_of(final_url))), crawl_delay: delay }
+    let path = robots_path_of(final_url)
+    let rule = deciding_rule(rules, path)
+    let allowed = match rule { .Some(r) => r.allow, .None => true }
+    let named: Option<str> = match rule { .Some(r) => .Some("${if r.allow { "Allow" } else { "Disallow" }}: ${r.pattern}"), .None => .None }
+    RobotsInfo { found: true, url: .Some(page.url.clone()), allowed: .Some(allowed), crawl_delay: delay, path: .Some(path), rule: named }
 }
 
 /// The `Sitemap:` values of a robots.txt, each once, in order, unresolved.
