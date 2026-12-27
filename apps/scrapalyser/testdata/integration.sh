@@ -29,6 +29,12 @@ echo "$out" | grep -qx "Blocked: yes (firewall_rule, code 1020, cf-ray 8abc-SJC)
 echo "$out" | grep -qx "Sitemap: blocked by antibot" || fail "blocked sitemap"
 echo "$out" | grep -qx "Antibot: Cloudflare (all: Cloudflare)" || fail "block blamed on the cdn"
 
+# A Shopify store whose products.json answers: the verdict names the shortcut.
+out=$("$bin" "$base/store" --allow-private-network)
+echo "$out" | grep -qx "Technology: Shopify" || fail "shopify technology: $out"
+echo "$out" | grep -qx "Strategy: use the platform API (use Shopify products.json at /products.json: it answers with JSON, no scraping needed)" || fail "platform api verdict: $out"
+echo "$out" | grep -qx "Platform API: Shopify products.json works (/products.json); Shopify collections.json answered 404" || fail "platform api line: $out"
+
 # --fail-if-blocked: status 3 on a blocked page, 0 when every page can be scraped.
 set +e
 "$bin" "$base/" "$base/blocked" --allow-private-network --fail-if-blocked >/dev/null; code=$?

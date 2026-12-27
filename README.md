@@ -48,7 +48,8 @@ CDN: Cloudflare
 
 A site that is only behind Cloudflare's CDN, with nothing challenging the request, reads
 `Antibot: none` and `CDN: Cloudflare`. With `--json`, the same report is one object, and
-`verdict.strategy` is `static_fetch`, `js_rendering`, `residential_ip` or `blocked`:
+`verdict.strategy` is `platform_api`, `static_fetch`, `js_rendering`, `residential_ip` or
+`blocked`:
 
 ```json
 {
@@ -60,6 +61,28 @@ A site that is only behind Cloudflare's CDN, with nothing challenging the reques
   "verdict": { "strategy": "static_fetch", "reasons": ["plain HTML with no protection in the way"] }
 }
 ```
+
+### Platform APIs
+
+When the page is built on a platform with a public API, scrapalyser tries it and, when it answers
+with JSON, the verdict names the shortcut instead of a way to scrape:
+
+```text
+Technology: Shopify
+Strategy: use the platform API (use Shopify products.json at /products.json: it answers with JSON, no scraping needed)
+Platform API: Shopify products.json works (/products.json); Shopify collections.json answered 404
+```
+
+| Platform | Tried |
+|---|---|
+| Shopify | `/products.json`, `/collections.json` |
+| WordPress | `/wp-json/wp/v2/posts`, at the API root the page links to |
+| WooCommerce | the Store API `/wp-json/wc/store/v1/products`, then the WordPress REST API |
+| Ghost | `/ghost/api/content/posts/` with the Content API key the theme puts on the page |
+| Drupal | `/jsonapi` |
+| Squarespace | the page with `?format=json` |
+
+Each is one small request (`limit=1` where the API takes it), and a blocked page gets none.
 
 These outputs come from the local test site in `apps/scrapalyser/testdata`, with its address
 replaced by `shop.example`.

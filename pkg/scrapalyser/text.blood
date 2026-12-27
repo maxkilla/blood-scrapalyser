@@ -43,6 +43,11 @@ pub fn render_text(r: Report) -> str {
         lines.push("Sitemap: $BLOCKED")
     } else {
         lines.push("Technology: ${or_none(r.technology)}")
+        if r.platform_api is .Some(p) {
+            let parts: Vec<str> = [if e.works { "${e.label} works (${path_only(e.url)})" } else { "${e.label} ${e.problem ?? "did not work"}" } for e in p.endpoints]
+            for n in p.notes { parts.push(n.clone()) }
+            lines.push("Platform API: ${std.text.join(parts, "; ")}")
+        }
         lines.push("JS required: ${match r.js_required { .Some(b) => yes_no(b), .None => "unknown" }}")
         let endpoints: Vec<str> = match r.api { .Some(a) => a.endpoints.clone(), .None => [] }
         lines.push("API endpoints: ${if endpoints.is_empty() { "none" } else { std.text.join(endpoints, ", ") }}")

@@ -25,6 +25,10 @@ PAGES = {
   "/blockedsearch": (200, {"Content-Type": "text/html"}, b'<form action="/blocked"><input type="search" name="q"></form>'),
   "/cdn": (200, {"Content-Type": "text/html", "cf-ray": "8f1e-SJC", "Server": "cloudflare", "cf-cache-status": "HIT"},
         b"<html><head><title>Example Domain</title></head><body><h1>Example Domain</h1><p>For use in examples.</p></body></html>"),
+  "/store": (200, {"Content-Type": "text/html"},
+        b'<html><head><title>Candles</title><script src="https://cdn.shopify.com/s/files/1/theme.js"></script></head>'
+        b'<body><p>Hand-poured candles.</p></body></html>'),
+  "/products.json?limit=1": (200, {"Content-Type": "application/json; charset=utf-8"}, b'{"products":[{"id":1,"title":"Fig candle"}]}'),
   "/blocked": (403, {"Content-Type": "text/html", "cf-ray": "8abc-SJC", "Server": "cloudflare"}, b"<title>Attention Required!</title>error code: 1020"),
 }
 class H(http.server.BaseHTTPRequestHandler):

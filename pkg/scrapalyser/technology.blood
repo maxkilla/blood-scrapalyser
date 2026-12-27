@@ -45,6 +45,8 @@ priv fn tech_signatures() -> Vec<TechSignature> {
         TechSignature { name: "Drupal", meta: [generator("drupal")], scripts: ["/sites/default/files/"], headers: [hdr("x-drupal-cache", "")], attrs: ["data-drupal-selector"] }
         TechSignature { name: "Joomla", meta: [generator("joomla")], scripts: ["/media/jui/"] }
         TechSignature { name: "Wix", scripts: ["static.parastorage.com"], headers: [hdr("x-wix-request-id", "")], inline: ["wixsite"] }
+        TechSignature { name: "Ghost", meta: [generator("ghost")], scripts: ["/ghost/portal", "/ghost/sodo-search"] }
+        TechSignature { name: "Squarespace", scripts: ["static1.squarespace.com", "assets.squarespace.com"], inline: ["static.squarespace_context"] }
         TechSignature { name: "Webflow", meta: [generator("webflow")], scripts: ["assets.website-files.com"], headers: [hdr("x-powered-by", "webflow")], attrs: ["data-wf-page", "data-wf-site"] }
     ]
 }
