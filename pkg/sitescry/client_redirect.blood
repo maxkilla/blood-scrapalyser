@@ -1,0 +1,93 @@
+/// A page that sends the browser elsewhere by itself: a meta refresh or a JavaScript redirect.
+namespace sitescry
+
+/// A meta refresh this soon is followed like an HTTP redirect, as a browser would.
+pub const META_REFRESH_FOLLOW_S: f64 = 5.0
+
+/// Pages with less visible text than this that set the location in a script are bounce pages.
+priv const BOUNCE_MAX_TEXT: u64 = 1500
+
+pub struct MetaRefresh { pub delay_s: f64, pub target: str }
+
+@derive(std.Json)
+pub struct ClientRedirect {
+    /// meta_refresh or javascript.
+    pub kind: str
+    /// Where it sends the browser, when the page says so in plain text.
+    pub target: Option<str>
+    /// A meta refresh's delay in seconds.
+    pub delay_s: Option<f64>
+}
+
+priv fn strip_quotes(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 && (t.starts_with("'") && t.ends_with("'") || t.starts_with("\"") && t.ends_with("\"")) { return t[1..t.len() - 1].trim() }
+    if t.starts_with("'") || t.starts_with("\"") { return t[1..].trim() }
+    t
+}
+
+/// The page's `<meta http-equiv="refresh" content="5; url=/next">`, with its target resolved, when
+/// it goes somewhere else.
+pub fn meta_refresh(tree: dom.DomTree, page_url: str) -> Option<MetaRefresh> {
+    for m in elements(tree, "meta") {
+        let equiv = std.text.ascii_lower_str(attr_or_empty(tree, m, "http-equiv").trim())
+        if equiv != "refresh" { continue }
+        let content = attr_or_empty(tree, m, "content")
+        let cut: Option<u64> = .None
+        for i in 0..content.len() {
+            if content.byte(i) == ';' || content.byte(i) == ',' { cut = .Some(i); break }
+        }
+        let .Some(c) = cut else { continue }
+        let delay = std.num.parse_f64(content[..c].trim()) catch { std.Malformed { .. } => continue }
+        let rest = content[c + 1..].trim()
+        if std.text.ascii_lower_str(rest).starts_with("url") {
+            rest = rest[3..].trim()
+            if rest.starts_with("=") { rest = rest[1..].trim() }
+        }
+        let reference = strip_quotes(rest)
+        if reference.is_empty() { continue }
+        let full = std.url.resolve(page_url, reference) catch { std.Malformed { .. } => continue }
+        if full.scheme != "http" && full.scheme != "https" { continue }
+        let target = full.href()
+        if target == page_url { continue }
+        return .Some(MetaRefresh { delay_s: if delay < 0.0 { 0.0 } else { delay }, target })
+    }
+    .None
+}
+
+priv const JS_LOCATION: str = r#"(?:\b(?:window|document|top|self)\.)?\blocation(?:\.href)?\s*=\s*["']([^"']+)["']|\blocation\.(?:replace|assign)\(\s*["']([^"']+)["']"#
+
+/// The location set to anything: a computed address.
+priv const JS_ANY_LOCATION: str = r#"\blocation(?:\.href)?\s*=\s*[^=\s]|\blocation\.(?:replace|assign)\("#
+
+/// Whether an inline script sends the browser elsewhere, and where when the address is written out.
+priv fn js_location(tree: dom.DomTree) -> Option<Option<str>> {
+    let literal = regex.Matcher.compile(JS_LOCATION, regex.CompileOptions {}) catch { regex.Refused { .. } => return .None }
+    let any = regex.Matcher.compile(JS_ANY_LOCATION, regex.CompileOptions {}) catch { regex.Refused { .. } => return .None }
+    let computed = false
+    for s in elements(tree, "script") {
+        if !attr_or_empty(tree, s, "src").is_empty() { continue }
+        let code = text_of(tree, s)
+        if literal.captures(code) is .Some(caps) {
+            let found = caps.text(code, 1) ?? (caps.text(code, 2) ?? "")
+            if !found.is_empty() { return .Some(.Some(found)) }
+        }
+        if regex.is_match(any, code) { computed = true }
+    }
+    if computed { .Some(.None) } else { .None }
+}
+
+/// A meta refresh still on the page (one the CLI did not follow: too slow or too many), or, on a
+/// page with little text, a script that sets the location.
+pub fn detect_client_redirect(tree: dom.DomTree, page_url: str) -> Option<ClientRedirect> {
+    if meta_refresh(tree, page_url) is .Some(r) {
+        return .Some(ClientRedirect { kind: "meta_refresh", target: .Some(r.target.clone()), delay_s: .Some(r.delay_s) })
+    }
+    if char_len(visible_text(tree).trim()) >= BOUNCE_MAX_TEXT { return .None }
+    let .Some(found) = js_location(tree) else { return .None }
+    let target: Option<str> = match found {
+        .Some(reference) => match try std.url.resolve(page_url, reference) { .Ok(u) => if u.scheme == "http" || u.scheme == "https" { .Some(u.href()) } else { .None }, .Err(_) => .None }
+        .None => .None
+    }
+    .Some(ClientRedirect { kind: "javascript", target, delay_s: .None })
+}

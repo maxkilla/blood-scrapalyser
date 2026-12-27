@@ -1,0 +1,164 @@
+/// Which framework or CMS built a page. Ported from upstream `modules/technology.py`.
+namespace sitescry
+
+priv struct MetaCheck { name: str, content: str }
+priv struct HeaderCheck { name: str, value: str }
+
+/// Every marker is read in its context (an attribute name, an element id, a class name, a script
+/// source, an inline script), never as a bare substring of the HTML: page text and class names
+/// contain short markers like "ng-app" or "data-v-".
+priv struct TechSignature {
+    name: str
+    meta: Vec<MetaCheck> = []
+    /// Substrings of the page's script sources.
+    scripts: Vec<str> = []
+    /// Only the site's own files count: a page linking to WordPress sites is not WordPress.
+    own_assets: Vec<str> = []
+    headers: Vec<HeaderCheck> = []
+    /// Attribute names on any element; a name ending in `-` matches as a prefix.
+    attrs: Vec<str> = []
+    /// Element ids, lowercased.
+    ids: Vec<str> = []
+    /// Class names on any element; a name ending in `-` matches as a prefix.
+    classes: Vec<str> = []
+    /// Substrings of inline script text (scripts without a source), lowercased.
+    inline: Vec<str> = []
+}
+
+priv fn hdr(name: str, value: str) -> HeaderCheck { HeaderCheck { name: name.clone(), value: value.clone() } }
+priv fn generator(content: str) -> MetaCheck { MetaCheck { name: "generator", content: content.clone() } }
+
+/// In upstream order, with MediaWiki first: the first that matches wins.
+priv fn tech_signatures() -> Vec<TechSignature> {
+    [
+        // A MediaWiki page says so in its generator tag and body class; without its own entry
+        // Wikipedia read as "Static HTML".
+        TechSignature { name: "MediaWiki", meta: [generator("mediawiki")], classes: ["mediawiki"] }
+        TechSignature { name: "Next.js", scripts: ["/_next/"], headers: [hdr("x-powered-by", "next.js")], ids: ["__next_data__", "__next"], inline: ["self.__next_f"] }
+        TechSignature { name: "Nuxt", scripts: ["/_nuxt/"], ids: ["__nuxt"], inline: ["window.__nuxt__", "__nuxt__="] }
+        TechSignature { name: "React", scripts: ["react.development.js", "react.production.min.js"], attrs: ["data-reactroot", "data-reactid"] }
+        TechSignature { name: "Vue", scripts: ["vue.js", "vue.min.js", "vue.runtime"], attrs: ["data-v-", "data-server-rendered"] }
+        TechSignature { name: "Angular", scripts: ["angular.js", "angular.min.js"], attrs: ["ng-version", "ng-app", "data-ng-app", "_nghost-"] }
+        TechSignature { name: "Svelte", scripts: ["svelte/"], attrs: ["data-sveltekit-"], classes: ["svelte-"] }
+        TechSignature { name: "WordPress", meta: [generator("wordpress")], own_assets: ["/wp-content/", "/wp-includes/", "/wp-json/"], headers: [hdr("x-pingback", "")] }
+        TechSignature { name: "Shopify", scripts: ["cdn.shopify.com"], headers: [hdr("x-shopid", "")], inline: ["shopify.theme"] }
+        TechSignature { name: "Drupal", meta: [generator("drupal")], scripts: ["/sites/default/files/"], headers: [hdr("x-drupal-cache", "")], attrs: ["data-drupal-selector"] }
+        TechSignature { name: "Joomla", meta: [generator("joomla")], scripts: ["/media/jui/"] }
+        TechSignature { name: "Wix", scripts: ["static.parastorage.com"], headers: [hdr("x-wix-request-id", "")], inline: ["wixsite"] }
+        TechSignature { name: "Ghost", meta: [generator("ghost")], scripts: ["/ghost/portal", "/ghost/sodo-search"] }
+        TechSignature { name: "Squarespace", scripts: ["static1.squarespace.com", "assets.squarespace.com"], inline: ["static.squarespace_context"] }
+        TechSignature { name: "Webflow", meta: [generator("webflow")], scripts: ["assets.website-files.com"], headers: [hdr("x-powered-by", "webflow")], attrs: ["data-wf-page", "data-wf-site"] }
+    ]
+}
+
+pub const STATIC_HTML: str = "Static HTML"
+
+/// "www.example.co" and "cdn.example.co" are both "example.co".
+priv fn site_of(host: str) -> str {
+    let lower = std.text.ascii_lower_str(host)
+    match suffix.registrable_domain(lower) {
+        .Some(domain) => domain.to_owned()
+        .None => lower
+    }
+}
+
+priv fn host_of(url: str) -> str {
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return "" }
+    u.host.clone()
+}
+
+/// The script and stylesheet URLs served by the site itself, joined and lowercased.
+priv fn own_assets(tree: dom.DomTree, page_url: str) -> str {
+    let site = site_of(host_of(page_url))
+    let urls: Vec<str> = []
+    let root = tree.document()
+    let cur: Option<dom.NodeId> = tree.next_in_subtree(root, root)
+    while cur is .Some(id) {
+        cur = tree.next_in_subtree(root, id)
+        let .Some(n) = tree.node(id) else { continue }
+        if !(n.is_html("script") || n.is_html("link")) { continue }
+        let src = attr_or_empty(tree, id, "src")
+        let reference = if src.is_empty() { attr_or_empty(tree, id, "href") } else { src }
+        if reference.is_empty() { continue }
+        let full = std.url.resolve(page_url, reference) catch { std.Malformed { .. } => continue }
+        if site_of(full.host) == site { urls.push(full.href()) }
+    }
+    std.text.ascii_lower_str(std.text.join(urls, " "))
+}
+
+priv fn meta_content(tree: dom.DomTree, name: str) -> Option<str> {
+    for m in elements(tree, "meta") {
+        if element_attr(tree, m, "name") is .Some(n) && n == name { return .Some(attr_or_empty(tree, m, "content")) }
+    }
+    .None
+}
+
+/// The attribute names, ids and class names on the page's elements, lowercased, each once,
+/// and its inline script text.
+priv struct PageMarks { attrs: Vec<str>, ids: Vec<str>, classes: Vec<str>, inline: str }
+
+priv fn page_marks(tree: dom.DomTree) -> PageMarks {
+    let marks = PageMarks { attrs: [], ids: [], classes: [], inline: "" }
+    let inline: Vec<str> = []
+    let root = tree.document()
+    let cur: Option<dom.NodeId> = tree.next_in_subtree(root, root)
+    while cur is .Some(id) {
+        cur = tree.next_in_subtree(root, id)
+        let .Some(n) = tree.node(id) else { continue }
+        let .Some(attrs) = n.attrs() else { continue }
+        for i in 0..attrs.len() {
+            let name = std.text.ascii_lower_str(attrs[i].qualified_name())
+            if !marks.attrs.contains(name) { marks.attrs.push(name) }
+        }
+        let element_id = std.text.ascii_lower_str(attr_or_empty(tree, id, "id"))
+        if !element_id.is_empty() && !marks.ids.contains(element_id) { marks.ids.push(element_id) }
+        for c in std.text.split_whitespace(std.text.ascii_lower_str(attr_or_empty(tree, id, "class"))) {
+            if !marks.classes.contains(c) { marks.classes.push(c.clone()) }
+        }
+        if n.is_html("script") && attr_or_empty(tree, id, "src").is_empty() { inline.push(text_of(tree, id)) }
+    }
+    marks.inline = std.text.ascii_lower_str(std.text.join(inline, " "))
+    marks
+}
+
+/// Whether a name is among `have`: exactly, or as a prefix for a wanted name ending in `-`.
+priv fn named(have: Vec<str>, wants: Vec<str>) -> bool {
+    for want in wants {
+        if want.ends_with("-") {
+            if have.any({ h => h.starts_with(want) }) { return true }
+        } else if have.contains(want) { return true }
+    }
+    false
+}
+
+/// The framework or CMS name, or "Static HTML".
+pub fn detect_technology(final_url: str, headers: Vec<(str, str)>, tree: dom.DomTree, html: str) -> str {
+    let lower_headers: Vec<(str, str)> = [(h.0.clone(), std.text.ascii_lower_str(h.1)) for h in headers]
+    let srcs: Vec<str> = []
+    for s in elements(tree, "script") {
+        let src = attr_or_empty(tree, s, "src")
+        if !src.is_empty() { srcs.push(src) }
+    }
+    let scripts_src = std.text.ascii_lower_str(std.text.join(srcs, " "))
+    let assets = own_assets(tree, final_url)
+    let marks = page_marks(tree)
+    for sig in tech_signatures() {
+        for m in sig.meta {
+            if meta_content(tree, m.name) is .Some(c) && std.text.ascii_lower_str(c).contains(m.content) { return sig.name.clone() }
+        }
+        for h in sig.headers {
+            if first_value(lower_headers, h.name) is .Some(v) && (h.value.is_empty() || v.contains(h.value)) { return sig.name.clone() }
+        }
+        for p in sig.scripts {
+            if scripts_src.contains(std.text.ascii_lower_str(p)) { return sig.name.clone() }
+        }
+        for p in sig.own_assets {
+            if assets.contains(p) { return sig.name.clone() }
+        }
+        if named(marks.attrs, sig.attrs) || named(marks.ids, sig.ids) || named(marks.classes, sig.classes) { return sig.name.clone() }
+        for p in sig.inline {
+            if marks.inline.contains(p) { return sig.name.clone() }
+        }
+    }
+    STATIC_HTML
+}

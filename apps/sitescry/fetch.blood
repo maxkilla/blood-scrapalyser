@@ -1,0 +1,294 @@
+/// Fetching the page: redirects, cookies, browser headers, and addresses that may not be opened.
+namespace sitescryapp
+
+/// The machine's resolver, without the addresses that a public page must not reach.
+pub layer Guarded: wire.Resolver needs { wire.Native, std.sys.Poll, std.sys.Clock } {
+    fn resolve(host: str, mut waiter: wire.Waiter) -> Vec<std.sys.IpAddr> fails { wire.Unresolved } {
+        let found = wire.lookup(host, mut waiter)?
+        for ip in found {
+            if ssrf.is_forbidden_ip(ip) { fail wire.Unresolved { blocked: true, message: private_message(host) } }
+        }
+        found
+    }
+}
+
+/// The machine's resolver, without the addresses that a public page must not reach,
+/// except the configured proxy host which must be reachable even if private/loopback.
+pub layer GuardedProxy(proxy_host: str): wire.Resolver needs { wire.Native, std.sys.Poll, std.sys.Clock } {
+    fn resolve(host: str, mut waiter: wire.Waiter) -> Vec<std.sys.IpAddr> fails { wire.Unresolved } {
+        // If the dialled host is the proxy's own host, skip the SSRF check.
+        if same_proxy_host(host, proxy_host) { return wire.lookup(host, mut waiter)? }
+        // Otherwise, apply the normal Guarded check.
+        let found = wire.lookup(host, mut waiter)?
+        for ip in found {
+            if ssrf.is_forbidden_ip(ip) { fail wire.Unresolved { blocked: true, message: private_message(host) } }
+        }
+        found
+    }
+}
+
+priv fn private_message(host: str) -> str { "$host is on a private network. --allow-private-network allows that" }
+
+/// Compare a dialled host against the proxy host, case‑insensitively, stripping IPv6 brackets
+/// and ignoring one trailing dot. Returns true when the host is the proxy's own address.
+pub fn same_proxy_host(host: str, proxy_host: str) -> bool {
+    let h = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1].clone() } else { host.clone() }
+    let p = if proxy_host.starts_with("[") && proxy_host.ends_with("]") { proxy_host[1..proxy_host.len() - 1].clone() } else { proxy_host.clone() }
+    // strip one trailing dot
+    let h2 = if h.ends_with(".") { h[..h.len() - 1].clone() } else { h.clone() }
+    let p2 = if p.ends_with(".") { p[..p.len() - 1].clone() } else { p.clone() }
+    // case‑insensitive compare
+    std.text.ascii_lower_str(h2) == std.text.ascii_lower_str(p2)
+}
+
+/// Return true when the proxy scheme resolves the target hostname remotely (i.e. the proxy
+/// itself is DNS‑resolved, not the final target). Http, Https, Socks4a, Socks5h resolve remotely.
+pub fn proxy_resolves_remotely(scheme: str) -> bool {
+    let s = std.text.ascii_lower_str(scheme)
+    s == "http" || s == "https" || s == "socks4a" || s == "socks5h"
+}
+
+/// Local‑DNS SSRF check: resolve `host` with std.sys.Dns and refuse any forbidden address, or a
+/// name that does not resolve here. The proxy looks the name up again, so a name whose answer
+/// changes between the two lookups is not caught: a proxy that resolves locally (socks5, socks4)
+/// leaves no such gap.
+/// Only runs when the proxy scheme resolves remotely (http, https, socks4a, socks5h).
+priv fn refuse_remote_resolved_target(o: Options, url: std.url.Url) -> () needs { std.sys.Dns } fails { FetchError } {
+    if o.allow_private { return }
+    if o.proxy is .None { return }
+    // Skip when proxy does not resolve remotely
+    let .Some(p) = o.proxy else { return }
+    let parsed = try wire.Proxy.parse(p)
+    let .Ok(px) = parsed else { return }
+    let scheme = match px.scheme {
+        .Http => "http"
+        .Https => "https"
+        .Socks4 => "socks4"
+        .Socks4a => "socks4a"
+        .Socks5 => "socks5"
+        .Socks5h => "socks5h"
+    }
+    if !proxy_resolves_remotely(scheme) { return }
+    // Skip literal IP hosts (refuse_private_host handles them)
+    let host = url.host
+    let bare: view str = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1] } else { host[..host.len()] }
+    let as_ip: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(bare)
+    match as_ip {
+        .Some(_) => return, // literal IP, let refuse_private_host handle it
+        .None => { }
+    }
+    let resolved: Option<Vec<str>> = try std.sys.Dns.resolve(host)
+    match resolved {
+        .Some(found) => {
+            for ip_str in found {
+                let address: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(ip_str)
+                match address {
+                    .Some(ip) => {
+                        if ssrf.is_forbidden_ip(ip) {
+                            fail fetch_error(private_message(url.host))
+                        }
+                    }
+                    .None => { continue }
+                }
+            }
+        }
+        // The proxy may resolve a name that this machine cannot, such as an internal one: refuse
+        // what cannot be checked.
+        .None => fail fetch_error("${url.host} cannot be looked up here to check that it is not on a private network. --allow-private-network allows that")
+    }
+}
+
+/// A host that is an address needs no lookup; a name is checked by [[Guarded]] when it is resolved.
+priv fn is_localhost(host: str) -> bool {
+    let name: view str = if host.ends_with(".") { host[..host.len() - 1] } else { host[..host.len()] }
+    name == "localhost" || name.ends_with(".localhost")
+}
+
+pub fn refuse_private_host(o: Options, url: std.url.Url) fails { FetchError } {
+    if o.allow_private { return }
+    let host = url.host
+    let bare: view str = if host.starts_with("[") && host.ends_with("]") { host[1..host.len() - 1] } else { host[..host.len()] }
+    let address: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(bare)
+    let is_private = match address { .Some(ip) => ssrf.is_forbidden_ip(ip), .None => is_localhost(bare) }
+    if is_private { fail fetch_error(private_message(url.host)) }
+}
+
+/// Browsers follow this many redirects.
+pub const MAX_REDIRECTS: u64 = 20
+/// The page body may decode to this many bytes.
+pub const MAX_BODY: u64 = 104_857_600
+
+pub struct FetchError { pub message: str }
+
+priv fn fetch_error(message: str) -> FetchError { FetchError { message: message.clone() } }
+
+pub struct Fetched {
+    pub url: str
+    pub final_url: std.url.Url
+    pub status: u16
+    pub headers: Vec<(str, str)>
+    pub cookies: Vec<(str, str)>
+    pub html: str
+    pub tree: dom.DomTree
+    /// The body as it came, decompressed, for fetch's non-HTML answers.
+    pub body: Vec<u8>
+    pub content_type: Option<str>
+    /// Each redirect followed, in order.
+    pub redirects: Vec<sitescry.Redirect> = []
+    /// From the first request to the last byte of the final answer, redirects included.
+    pub elapsed_ms: u64 = 0
+    /// From the final request to its first answer (status and headers).
+    pub first_byte_ms: u64 = 0
+    /// Set when a 429 was waited out and the page asked for again.
+    pub retry: Option<sitescry.Retry> = .None
+}
+
+/// Whole milliseconds from one clock reading to a later one.
+pub fn ms_between(from_ns: u64, to_ns: u64) -> u64 { if to_ns <= from_ns { 0 } else { (to_ns - from_ns) / 1_000_000 } }
+
+/// Nanoseconds left before `deadline_ns`, never negative.
+pub fn remaining_ns(deadline_ns: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now >= deadline_ns { 0 } else { deadline_ns - now }
+}
+
+/// The same browser-like header set for the page, its redirects and the side requests.
+priv fn browser_headers(mut headers: wire.Headers, agent: str) fails { wire.InvalidHeader } {
+    let version = net.CHROME_MAJOR
+    headers.insert("Sec-CH-UA", "\"Not:A-Brand\";v=\"99\", \"Google Chrome\";v=\"$version\", \"Chromium\";v=\"$version\"")?
+    headers.insert("Sec-CH-UA-Mobile", "?0")?
+    headers.insert("Sec-CH-UA-Platform", "\"${net.StealthPlatform.host().ua_platform()}\"")?
+    headers.insert("Upgrade-Insecure-Requests", "1")?
+    headers.insert("User-Agent", agent)?
+    headers.insert("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7")?
+    headers.insert("Accept-Language", "en-US,en;q=0.9")?
+    headers.insert("Sec-Fetch-Site", "none")?
+    headers.insert("Sec-Fetch-Mode", "navigate")?
+    headers.insert("Sec-Fetch-User", "?1")?
+    headers.insert("Sec-Fetch-Dest", "document")?
+}
+
+/// A GET for `url` that ends by `deadline_ns`, or sooner when `cap_ns` is smaller.
+pub fn new_request(url: std.url.Url, o: Options, jar: net.CookieJar, deadline_ns: u64, cap_ns: u64, max_body: u64) -> wire.Request
+    needs { std.sys.Clock }
+    fails { FetchError } {
+    let left = std.num.min(remaining_ns(deadline_ns), cap_ns)
+    if left == 0 { fail fetch_error("timeout exceeded") }
+    let request = wire.Request.new("GET", url)
+    request.timeout = .Some(std.time.Duration { ns: left.to_i64() })
+    request.max_body = max_body
+    let cookies = jar.get_cookie_header(url)
+    let added = try {
+        browser_headers(mut request.headers, o.user_agent)?
+        if cookies != "" { request.headers.insert("Cookie", cookies)? }
+    }
+    if added is .Err(_) { fail fetch_error("the User-Agent has a character that cannot be sent") }
+    request
+}
+
+/// Headers as the detectors read them: lowercased names, trimmed values, duplicates kept, bytes
+/// that are not UTF-8 dropped.
+pub fn collect_headers(h: wire.Headers) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    h.for_each { name, value =>
+        if (try std.text.from_utf8_slice(value)) is .Ok(text) {
+            out.push((std.text.ascii_lower_str(name), text.trim()))
+        }
+    }
+    out
+}
+
+/// The jar's cookies as the detectors read them: lowercased names, values as set.
+pub fn cookie_pairs(jar: net.CookieJar) -> Vec<(str, str)> needs { std.sys.Clock } {
+    [(std.text.ascii_lower_str(c.name), c.value.clone()) for c in jar.get_all_cookies()]
+}
+
+priv fn is_redirect(status: u16) -> bool { status == 301 || status == 302 || status == 303 || status == 307 || status == 308 }
+
+/// Fetches `url_text`, following up to 20 redirects. Cookies go into and come from `jar`.
+pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: str, mut jar: net.CookieJar) -> Fetched
+    needs { wire.Services, wire.Resolver, std.sys.Dns }
+    fails { FetchError } {
+    let first = try std.url.parse(url_text)
+    let .Ok(start) = first else { fail fetch_error("this is not a URL") }
+    let url = start.clone()
+    let count: u64 = 0
+    let started = std.sys.Clock.now()
+    let hops: Vec<sitescry.Redirect> = []
+    let retry: Option<sitescry.Retry> = .None
+    loop {
+        if url.scheme != "http" && url.scheme != "https" { fail fetch_error("only http and https can be scanned, not ${url.scheme}") }
+        refuse_private_host(o, url)?
+        // When going through a proxy whose scheme resolves remotely, do a local DNS
+        // lookup and refuse any forbidden address. This is in addition to
+        // refuse_private_host which handles literal private IPs and localhost.
+        if o.proxy is .Some(_) && !o.allow_private {
+                refuse_remote_resolved_target(o, url)?
+            }
+        let request = new_request(url, o, jar, deadline_ns, std.u64.MAX, MAX_BODY)?
+        let sent_at = std.sys.Clock.now()
+        let sent = try client.send(request)
+        let answered_at = std.sys.Clock.now()
+        let next: Option<std.url.Url> = .None
+        match move sent {
+            .Err(e) => {
+                if remaining_ns(deadline_ns) == 0 { fail fetch_error("timeout exceeded") }
+                fail fetch_error(hide_password("${url.host}: ${e.message}", o.proxy))
+            }
+            .Ok(answer) => {
+                defer wire.Response.close(move answer)
+                for value in answer.headers.values("set-cookie") {
+                    let _ = jar.take_set_cookie(std.text.from_utf8_lossy(value), url)
+                }
+                // Through a plain HTTP proxy, a 407 is the proxy's own answer, not the site's.
+                if answer.status == 407 && o.proxy.is_some() { fail fetch_error(proxy_auth_message(o.proxy)) }
+                let location = answer.headers.get("location")
+                // A 429 with a short Retry-After is waited out and asked again, once, within the deadline.
+                let wait = sitescry.retry_wait_ms(answer.status, answer.headers.get("retry-after"))
+                let can_wait = match wait { .Some(ms) => retry.is_none() && remaining_ns(deadline_ns) > (ms + 1000) * 1_000_000, .None => false }
+                if can_wait && wait is .Some(ms) {
+                    std.sys.Clock.sleep(std.time.Duration { ns: (ms * 1_000_000).to_i64() })
+                    retry = .Some(sitescry.Retry { status: answer.status, waited_ms: ms })
+                    next = .Some(url.clone())
+                } else if is_redirect(answer.status) && location is .Some(to) {
+                    if count == MAX_REDIRECTS { fail fetch_error("more than $MAX_REDIRECTS redirects") }
+                    count += 1
+                    let resolved = try url.resolve(to)
+                    let .Ok(target) = resolved else { fail fetch_error("a redirect to something that is not a URL") }
+                    hops.push(sitescry.Redirect { url: url.href(), status: answer.status, location: target.href() })
+                    next = .Some(target)
+                } else {
+                    let body: Vec<u8> = []
+                    if (try answer.read_all(mut body)) is .Err(e) {
+                        if remaining_ns(deadline_ns) == 0 { fail fetch_error("timeout exceeded") }
+                        fail fetch_error(hide_password("${url.host}: ${e.message}", o.proxy))
+                    }
+                    let headers = collect_headers(answer.headers)
+                    let content_type = answer.headers.get("content-type")
+                    let text = encoding.decode_response(body, content_type)
+                    let tree = html.parse_html(text)
+                    // A quick meta refresh is followed like a redirect, as a browser would.
+                    let refresh: Option<sitescry.MetaRefresh> = if answer.status == 200 { sitescry.meta_refresh(tree, url.href()) } else { .None }
+                    if refresh is .Some(r) && r.delay_s <= sitescry.META_REFRESH_FOLLOW_S && count < MAX_REDIRECTS {
+                        let parsed = try std.url.parse(r.target)
+                        if parsed is .Ok(target) {
+                            count += 1
+                            hops.push(sitescry.Redirect { url: url.href(), status: answer.status, location: r.target.clone(), via: .Some("meta_refresh") })
+                            next = .Some(target.clone())
+                        }
+                    }
+                    if next.is_none() {
+                        let cookies = cookie_pairs(jar)
+                        return Fetched {
+                            url: url_text.clone(), final_url: url.clone(), status: answer.status
+                            headers, cookies, tree, html: text, body, content_type
+                            redirects: hops, elapsed_ms: ms_between(started, std.sys.Clock.now()), first_byte_ms: ms_between(sent_at, answered_at), retry
+                        }
+                    }
+                }
+            }
+        }
+        let .Some(n) = next else { fail fetch_error("no answer") }
+        url = n.clone()
+    }
+}

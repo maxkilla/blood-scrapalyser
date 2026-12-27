@@ -1,0 +1,118 @@
+/// `fetch` and `parse`: one page printed as HTML, text, links, JSON or Markdown, as Vein does.
+namespace sitescryapp
+
+/// The most HTML that parse reads from standard input.
+pub const MAX_STDIN: u64 = 104_857_600
+
+priv fn dump_options(o: Options) -> dump.Options {
+    dump.Options { dump: o.dump, select: o.select.clone(), require: o.require.clone() }
+}
+
+priv fn page_failure(message: str, o: Options) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("sitescry: ${hide_password(message, o.proxy)}")
+    1
+}
+
+/// Prints or saves what was rendered.
+priv fn deliver(text: str, o: Options) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    match o.output {
+        .Some(path) => {
+            if (try save(path, text)).is_err() { return page_failure("cannot write $path", o) }
+            0
+        }
+        .None => match try std.sys.Stdio.write_out(text) { .Ok(_) => 0, .Err(_) => 1 }
+    }
+}
+
+/// One fetched page rendered as asked, or why it could not be.
+pub enum Rendered {
+    Page { text: str, warning: Option<str> }
+    Failed(str)
+}
+
+/// Fetches `url` with an open client and renders it as `o` asks. JSON and Markdown fail on an
+/// antibot page or an HTTP error; the other formats render it with a warning.
+pub fn fetch_rendered(client: wire.Client, o: Options, url: str) -> Rendered
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.Random } {
+    let deadline = std.sys.Clock.now() + (o.timeout_s * 1_000_000_000.0).to_u64()
+    let .Some(jar) = jar_for(o, url) else { return .Failed("cannot make a cookie jar") }
+    if o.respect_robots {
+        let robots_url = match try std.url.parse(url) { .Ok(u) => "${origin_of(u)}/robots.txt", .Err(_) => return .Failed("this is not a URL: $url") }
+        let page = side_get(client, deadline, o, robots_url, jar, true)
+        let found: Option<sitescry.SidePage> = if page.status == 200 { .Some(page) } else { .None }
+        if robots_refusal(found, url) is .Some(why) { return .Failed(why) }
+    }
+    let got = try fetch_page(client, deadline, o, url, mut jar)
+    let page = match got {
+        .Ok(f) => f
+        .Err(e) => return .Failed(e.message.clone())
+    }
+    let strict = dump.reads_page(o.dump)
+    let warning: Option<str> = .None
+    let blocked = sitescry.is_blocked(page.status, page.headers, page.tree, page.html)
+    if blocked {
+        let why = sitescry.diagnose(page.status, page.headers, page.tree, page.html).reason
+        if strict { return .Failed("the page is blocked by antibot ($why)") }
+        warning = .Some("the page is blocked by antibot ($why)")
+    }
+    if page.status >= 400 {
+        if strict && !blocked { return .Failed("the server answered ${page.status}") }
+        if !strict && warning.is_none() { warning = .Some("the server answered ${page.status}") }
+    }
+    let rendered = if dump.is_html(page.content_type) {
+        try dump.render_tree(page.tree, page.final_url, dump_options(o))
+    } else {
+        try dump.render_page(page.body.view_of(), page.content_type, page.final_url, dump_options(o))
+    }
+    match rendered {
+        .Err(e) => .Failed(e.message.clone())
+        .Ok(text) => .Page { text: text.clone(), warning }
+    }
+}
+
+/// Opens a client with the proxy `o` names, or gives why it could not.
+pub fn open_client(o: Options) -> Result<wire.Client, str> needs { wire.Services, std.sys.TlsRoots } {
+    let proxy: Option<wire.Proxy> = match o.proxy {
+        .Some(text) => match try wire.Proxy.parse(text) { .Ok(p) => .Some(p.clone()), .Err(_) => .None }
+        .None => .None
+    }
+    match move try wire.Client.open(wire.Config { proxy }) {
+        .Ok(client) => .Ok(client)
+        .Err(e) => .Err(e.message.clone())
+    }
+}
+
+/// fetch: the page with sitescry's own client (browser headers, cookies, redirects, the private
+/// network guard and the proxy), printed as asked.
+pub fn fetch_dump(o: Options) -> u8
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs } {
+    match move open_client(o) {
+        .Err(message) => page_failure(message, o)
+        .Ok(client) => {
+            defer wire.Client.close(move client)
+            match fetch_rendered(client, o, o.urls[0]) {
+                .Failed(message) => page_failure(message, o)
+                .Page { text, warning } => {
+                    if warning is .Some(w) { std.sys.Stdio.eprintln("sitescry: ${hide_password(w, o.proxy)}") }
+                    deliver(text, o)
+                }
+            }
+        }
+    }
+}
+
+/// parse: HTML from standard input, the URL only resolving links. No requests are made.
+pub fn parse_dump(o: Options) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let parsed = try std.url.parse(o.urls[0])
+    let .Ok(base) = parsed else { return page_failure("this is not a URL: ${o.urls[0]}", o) }
+    match move try std.sys.Stdio.read_all_bytes(MAX_STDIN) {
+        .Err(e) => if e.kind is .Invalid { page_failure("standard input exceeds 100 MiB", o) } else { page_failure("cannot read standard input", o) }
+        .Ok(bytes) => {
+            let all = bytes.into_vec()
+            match try dump.render_page(all.view_of(), .None, base, dump_options(o)) {
+                .Err(e) => page_failure(e.message, o)
+                .Ok(text) => deliver(text, o)
+            }
+        }
+    }
+}

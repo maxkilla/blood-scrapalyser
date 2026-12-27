@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Renamed to sitescry
+- The tool is now **sitescry**: the binary, the help and version output, the MCP server's name,
+  the release archives (`sitescry-vX.Y.Z-...tar.gz`) and the source folders (`pkg/sitescry`,
+  `apps/sitescry`, entry `sitescryapp.main`). It began as a Blood port of the Python scrapalyser,
+  and has grown well past it.
+- `$SITESCRY_PROXY` and `$SITESCRY_BROWSER_HELPER` replace `$SCRAPALYSER_PROXY` and
+  `$SCRAPALYSER_BROWSER_HELPER`; the old names are still read when the new ones are unset.
+- The README is rewritten around what the tool does now.
+
 ### Scanning
 - Platform APIs: on Shopify, WordPress, WooCommerce, Ghost, Drupal and Squarespace, the public
   JSON API is tried, and when it answers the verdict is `platform_api` ("use the platform API"),

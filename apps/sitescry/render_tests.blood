@@ -1,0 +1,134 @@
+namespace sitescryapp
+
+priv fn sample_report(url: str) -> sitescry.Report {
+    let page = "<p>hello</p>"
+    sitescry.scan(sitescry.ScanInput {
+        url: url.clone(), final_url: url.clone(), scanned_at: "2026-12-26T00:00:00Z", status: 200
+        headers: [], cookies: [], html: page, tree: html.parse_html(page)
+        robots: .None, sitemap_candidates: [], sitemaps: [], sitemap_declared_count: 0
+    })
+}
+
+test "text output joins items with a blank line in input order" {
+    let items: Vec<OutputItem> = [.Report(sample_report("https://a.test/")), .Error { url: "https://b.test/", message: "timeout exceeded" }]
+    let out = render_text(items)
+    assert out.starts_with("URL: https://a.test/\n")
+    assert out.ends_with("Proxy: none\n\n[ERROR] https://b.test/: timeout exceeded\n")
+}
+
+test "json output is an object for one URL and an array for several" {
+    let one = render_json([.Report(sample_report("https://a.test/"))])
+    assert one.starts_with("{\n") && one.contains("\"url\": \"https://a.test/\"")
+    let both = render_json([.Report(sample_report("https://a.test/")), .Error { url: "https://b.test/", message: "boom" }])
+    assert both.starts_with("[\n")
+    assert both.contains("\"error\": \"boom\"")
+    assert (try std.json.decode_value_bytes(std.bytes.of_str(both).view_of(), 64)).is_ok()
+}
+
+test "a json array keeps the input order" {
+    let items: Vec<OutputItem> = [.Report(sample_report("https://a.test/")), .Error { url: "https://b.test/", message: "boom" }, .Report(sample_report("https://c.test/"))]
+    let out = render_json(items)
+    let a = out.find("https://a.test/")?
+    let b = out.find("https://b.test/")?
+    let c = out.find("https://c.test/")?
+    assert a < b && b < c
+}
+
+test "cookies from the jar keep their values and lose their case" {
+    provide { std.sys.Host } {
+        let jar = net.CookieJar.new()?
+        let url = std.url.parse("https://shop.test/")?
+        let _ = jar.take_set_cookie("Session_ID=Abc123; Path=/", url)
+        let _ = jar.take_set_cookie("__cf_bm=xyz; Path=/", url)
+        let pairs = cookie_pairs(jar)
+        assert pairs.len() == 2
+        assert pairs.any({ p => p.0 == "session_id" && p.1 == "Abc123" })
+        assert pairs.any({ p => p.0 == "__cf_bm" && p.1 == "xyz" })
+    }
+}
+
+test "a failed side request is a status 0 placeholder" {
+    let p = placeholder("https://shop.test/sitemap.xml")
+    assert p.url == "https://shop.test/sitemap.xml" && p.status == 0 && p.text == "" && p.content_type == "" && !p.gzip_ok
+    assert !sitescry.is_valid_sitemap(p)
+    let none = no_side_results()
+    assert none.robots is .None && none.candidates.is_empty() && none.pages.is_empty() && none.declared_count == 0
+}
+
+test "save-dir file names" {
+    let used: Vec<str> = []
+    assert out_name(1, "https://www.shop.test/x", "json", mut used) == "001_www.shop.test.json"
+    assert out_name(12, "https://bad_host.test/", "txt", mut used) == "012_bad_host.test.txt"
+    assert out_name(3, "not a url", "txt", mut used) == "003_site.txt"
+    used.push("004_a.test.txt")
+    assert out_name(4, "https://a.test/", "txt", mut used) == "004_a.test_2.txt"
+}
+
+test "saving creates the folder" {
+    provide { std.sys.MemFs } {
+        save("/out/deep/r.txt", "hello")?
+        assert std.sys.Fs.read_text("/out/deep/r.txt")? == "hello"
+        assert !std.sys.Fs.exists("/out/deep/r.txt.tmp")?
+    }
+}
+
+test "side requests resolve against the origin" {
+    let u = std.url.parse("https://shop.test:8443/a/b?c=1")?
+    assert origin_of(u) == "https://shop.test:8443"
+    assert origin_of(std.url.parse("http://shop.test/x")?) == "http://shop.test"
+}
+
+test "a gzip sitemap decompresses within its cap" {
+    let raw = std.compress.gzip.compress(std.bytes.of_str("<?xml version=\"1.0\"?><urlset></urlset>").view_of())
+    assert gunzip_peek(raw) is .Some("<?xml version=\"1.0\"?><urlset></urlset>")
+    // A stream cut short still gives what it decoded, or nothing.
+    let whole = std.compress.gzip.compress(std.bytes.of_str(std.text.repeat("<url>x</url>", 20_000)).view_of())
+    let .Some(text) = gunzip_peek(whole) else { fail std.NotFound {} }
+    assert text.len() == 240_000
+    // Past 16 MiB of text it stops.
+    let huge = std.compress.gzip.compress(std.bytes.of_str(std.text.repeat("<url>x</url>", 1_500_000)).view_of())
+    let .Some(cut) = gunzip_peek(huge) else { fail std.NotFound {} }
+    assert cut.len() == 16_777_216 && cut.starts_with("<url>x</url>")
+    let bad: Vec<u8> = [0x1f, 0x8b, 1, 2, 3]
+    assert gunzip_peek(bad) is .None
+}
+
+test "headers are lowercased, trimmed and kept in order" {
+    let h = wire.Headers.new()
+    h.append("Set-Cookie", "a=1")?
+    h.append("CF-Ray", " 8abc ")?
+    h.append("set-cookie", "b=2")?
+    let got = collect_headers(h)
+    assert got.len() == 3
+    assert got.any({ p => p.0 == "cf-ray" && p.1 == "8abc" })
+    let cookies: Vec<str> = [p.1.clone() for p in got.filter { p => p.0 == "set-cookie" }]
+    assert cookies == ["a=1", "b=2"]
+}
+
+test "private hosts are refused without the flag" {
+    let o = Options { urls: ["x"] }
+    assert (try refuse_private_host(o, std.url.parse("http://127.0.0.1:8080/")?)).is_err()
+    assert (try refuse_private_host(o, std.url.parse("http://localhost/")?)).is_err()
+    assert (try refuse_private_host(o, std.url.parse("http://[::1]/")?)).is_err()
+    assert (try refuse_private_host(o, std.url.parse("https://example.com/")?)).is_ok()
+    let allowed = Options { urls: ["x"], allow_private: true }
+    assert (try refuse_private_host(allowed, std.url.parse("http://127.0.0.1/")?)).is_ok()
+}
+
+test "exit codes for --fail-if-blocked" {
+    let ok = sample_report("https://a.test/")
+    let blocked = sample_report("https://b.test/")
+    blocked.blocked = true
+    let fine: Vec<OutputItem> = [.Report(ok.clone())]
+    let with_block: Vec<OutputItem> = [.Report(ok.clone()), .Report(blocked.clone())]
+    let with_error: Vec<OutputItem> = [.Report(blocked.clone()), .Error { url: "https://c.test/", message: "timeout exceeded" }]
+    assert exit_code(fine, true) == 0
+    assert exit_code(with_block, false) == 0
+    assert exit_code(with_block, true) == EXIT_BLOCKED
+    assert exit_code(with_error, true) == 1
+}
+
+test "an error carries the schema version too" {
+    let j = render_json([.Error { url: "https://x.test/", message: "timeout exceeded" }])
+    assert j.contains("\"schema_version\": 1") && j.contains("\"error\": \"timeout exceeded\"")
+}
