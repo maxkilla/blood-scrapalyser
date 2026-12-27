@@ -1,7 +1,7 @@
 name: Release
 
-# On a version tag (v0.1.0...), build and test as CI does, then make a draft GitHub release
-# with the Linux binary, which carries the Chrome helper. Publishing the draft stays a person's choice.
+# On a version tag (v0.1.0...), build and test as CI does on Linux and Apple silicon, then make a
+# draft GitHub release with both binaries, which carry the Chrome helper. Publishing the draft stays a person's choice.
 on:
   push:
     tags: ["v*"]
@@ -10,8 +10,15 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: ubuntu-24.04
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x64
+          - os: macos-latest
+            target: macos-arm64
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
 
@@ -22,16 +29,31 @@ jobs:
           sh /tmp/install.sh --version "$ver"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
+      - name: OpenSSL from Homebrew, linked statically
+        if: runner.os == 'macOS'
+        # See ci.yml: only openssl@3 is linked into Homebrew's folders, without its dylibs.
+        run: |
+          for f in $(brew list --formula | grep -E '^openssl(@|$)'); do brew unlink "$f" || true; done
+          brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+          brew link --force --overwrite openssl@3
+          rm -f /opt/homebrew/lib/libssl*.dylib /opt/homebrew/lib/libcrypto*.dylib
+
       - name: The tag matches the version the binary prints
         run: |
           want="${GITHUB_REF_NAME#v}"
           have=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' apps/scrapalyser/options.blood)
           [ "$want" = "$have" ] || { echo "tag $GITHUB_REF_NAME but VERSION is $have"; exit 1; }
 
-      - run: python3 -I tools/embed-browser-helper.py --check
+      - name: The built-in Chrome helper matches scrapalyser-browser.py
+        run: python3 -I tools/embed-browser-helper.py --check
       - run: blood check
       - run: blood test pkg/scrapalyser pkg/suffix pkg/dump pkg/mcp apps/scrapalyser
       - run: blood build scrapapp.main -o /tmp/scrapalyser
+      - name: The macOS binary needs no Homebrew library
+        if: runner.os == 'macOS'
+        run: |
+          otool -L /tmp/scrapalyser
+          if otool -L /tmp/scrapalyser | grep -Eiq "homebrew|openssl|libssl|libcrypto"; then exit 1; fi
       - name: Integration test against a local site
         run: sh apps/scrapalyser/testdata/integration.sh
         env:
@@ -40,14 +62,29 @@ jobs:
       - name: Package
         run: |
           dir=$(mktemp -d)
+          name="scrapalyser-$GITHUB_REF_NAME-${{ matrix.target }}.tar.gz"
           cp /tmp/scrapalyser README.md CHANGELOG.md LICENSE LICENSE-vein NOTICE-vein "$dir"/
-          tar -C "$dir" -czf "/tmp/scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz" .
-          (cd /tmp && sha256sum "scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz" > "scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz.sha256")
+          tar -C "$dir" -czf "/tmp/$name" .
+          (cd /tmp && shasum -a 256 "$name" > "$name.sha256")
+      - uses: actions/upload-artifact@v5
+        with:
+          name: release-${{ matrix.target }}
+          path: /tmp/scrapalyser-${{ github.ref_name }}-${{ matrix.target }}.tar.gz*
+          if-no-files-found: error
 
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: /tmp/release
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           notes=$(awk -v v="## $GITHUB_REF_NAME" '$0==v{p=1;next} /^## /{p=0} p' CHANGELOG.md)
-          gh release create "$GITHUB_REF_NAME" --draft --title "scrapalyser $GITHUB_REF_NAME" --notes "$notes" \
-            "/tmp/scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz" "/tmp/scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz.sha256"
+          gh release create "$GITHUB_REF_NAME" --draft --title "scrapalyser $GITHUB_REF_NAME" --notes "$notes" /tmp/release/*

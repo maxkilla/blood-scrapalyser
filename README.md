@@ -89,14 +89,17 @@ replaced by `shop.example`.
 
 ## Install
 
-Each tagged release has a Linux x86-64 binary and the Chrome helper for `fetch --browser`:
+Each tagged release has a Linux x86-64 binary and an Apple silicon (arm64) macOS binary, with the
+Chrome helper for `fetch --browser` beside it:
 
 ```bash
-tar -xzf scrapalyser-v0.1.0-linux-x64.tar.gz
+tar -xzf scrapalyser-v0.2.0-macos-arm64.tar.gz    # or ...-linux-x64.tar.gz
 sudo install scrapalyser /usr/local/bin/
 ```
 
-Elsewhere, build it from source (below).
+The macOS binary has OpenSSL built in and needs no Homebrew. It isn't signed, so the first run
+may need `xattr -d com.apple.quarantine scrapalyser` after a download in a browser. Elsewhere,
+build it from source (below).
 
 ## Prerequisites
 

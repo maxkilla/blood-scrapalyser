@@ -9,6 +9,10 @@
   enough, with no `scrapalyser-browser.py` beside it. `$SCRAPALYSER_BROWSER_HELPER` still names
   another copy to run.
 
+### Releases
+- An Apple silicon macOS binary (`macos-arm64`) beside the Linux one, built on a macOS runner with
+  OpenSSL linked statically. CI builds and tests it on every push.
+
 ## v0.1.0
 
 The first release of the Blood port of scrapalyser.
