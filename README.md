@@ -240,7 +240,14 @@ The exit code stays 0 when the page was scanned; read `search.outcome` for the s
 - If `--proxy` is set, requests go through the specified proxy.
 - Otherwise, `$SCRAPALYSER_PROXY` environment variable is used if set.
 - `--allow-private-network` allows resolving private/loopback addresses.
-- Without the flag, private addresses (e.g. `127.0.0.1`) are rejected.
+- Without the flag, private addresses (e.g. `127.0.0.1`, `169.254.169.254`) are rejected: in the
+  URL, after every redirect (the page's, robots.txt's, the sitemaps', the search's and the platform
+  API probes'), and in every DNS answer before a connection is made.
+- Through an HTTP proxy or `socks5h`, the proxy looks names up. scrapalyser looks each name up
+  first and refuses it when it resolves to a private address or does not resolve here. The proxy's
+  own lookup can still differ (a name whose answer changes); `socks5` and `socks4` proxies resolve
+  locally and leave no such gap.
+- `fetch --browser` sends Chrome through a local tunnel that checks every address Chrome connects to.
 
 ## Running tests
 
