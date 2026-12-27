@@ -9,25 +9,102 @@ pub const BROWSER_HELPER_ENV: str = "SCRAPALYSER_BROWSER_HELPER"
 /// pages without credentials only.
 pub fn browser_refusal(url: str) -> Option<str> {
     let .Ok(u) = try std.url.parse(url) else { return .Some("this is not a URL: $url") }
-    if u.scheme != "https" || !u.userinfo.is_empty() { return .Some("--browser needs a public HTTPS link without credentials") }
+    if u.scheme != "https" || !u.userinfo.is_empty() { return .Some("Chrome opens only public HTTPS links without credentials") }
     .None
 }
 
-/// How Python is told what to run: the file in $SCRAPALYSER_BROWSER_HELPER, or the helper built into
+/// $SCRAPALYSER_BROWSER_HELPER, when it names a file.
+pub fn helper_file() -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var(BROWSER_HELPER_ENV) { .Some(p) => if p.trim().is_empty() { .None } else { .Some(p.trim()) }, .None => .None }
+}
+
+/// How Python is told what to run: the file of $SCRAPALYSER_BROWSER_HELPER, or the helper built into
 /// this binary.
-priv fn helper_args() -> Vec<str> needs { std.sys.Env } {
-    if std.sys.Env.var(BROWSER_HELPER_ENV) is .Some(p) && !p.trim().is_empty() { return [p.trim()] }
+priv fn helper_args(file: Option<str>) -> Vec<str> {
+    if file is .Some(p) { return [p.clone()] }
     ["-c", BROWSER_HELPER_SOURCE]
 }
 
-pub fn browser_dump(o: Options) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+/// One XHR or fetch call, as the helper's --report head lists it.
+@derive(std.Json)
+pub struct HelperCall { pub method: str, pub url: str, pub status: u16, pub content_type: str }
+
+/// The first line the helper prints with --report.
+@derive(std.Json)
+pub struct HelperHead {
+    pub url: str
+    pub status: u16
+    pub headers: Vec<scrapalyser.HeaderEntry>
+    /// False when the page still waited on a check when time ran out.
+    pub settled: bool
+    pub screenshot: bool
+    pub calls: Vec<HelperCall>
+}
+
+/// What Chrome's pass over a scanned page found.
+pub struct BrowserPass {
+    pub attempt: scrapalyser.EngineAttempt
+    pub calls: Vec<scrapalyser.ObservedCall> = []
+    /// --screenshot's file was written.
+    pub screenshot: bool = false
+}
+
+priv fn failed_pass(note: str) -> BrowserPass { BrowserPass { attempt: scrapalyser.browser_failure(note) } }
+
+/// The last line the helper wrote on standard error, without its "scrapalyser: ".
+priv fn helper_message(err: str) -> str {
+    let last = ""
+    for line in err.lines() { if !line.trim().is_empty() { last = line.trim() } }
+    let text = if last.starts_with("scrapalyser: ") { last[13..].clone() } else { last.clone() }
+    if text.is_empty() { "the browser helper failed" } else { text }
+}
+
+/// Splits the helper's output into the --report head and the HTML.
+pub fn read_report(out: str) -> Option<(HelperHead, str)> {
+    let end: Option<u64> = try out.find("\n")
+    let .Some(at) = end else { return .None }
+    let head: Option<HelperHead> = try std.json.decode(out[..at])
+    let .Some(h) = head else { return .None }
+    .Some((h, out[at + 1..].clone()))
+}
+
+/// The page opened in Chrome for a scan: whether it got through, and the calls it made.
+pub fn browser_pass(url: str, timeout_s: f64, shot: Option<str>, helper: Option<str>) -> BrowserPass needs { std.sys.Process } {
+    if browser_refusal(url) is .Some(why) { return failed_pass(why) }
+    let seconds = std.num.max(1, timeout_s.ceil().to_u64())
+    let args: Vec<str> = ["-P"]
+    for a in helper_args(helper) { args.push(a.clone()) }
+    args.push(url.clone())
+    args.push("$seconds")
+    args.push("--report")
+    if shot is .Some(path) { args.push("--screenshot"); args.push(path.clone()) }
+    let cmd = std.sys.Command { args, stdout: .Capture, stderr: .Capture, timeout_ns: (seconds + 5) * 1_000_000_000, ..std.sys.command("python3") }
+    let result = match move try std.sys.Process.run_status(cmd) {
+        .Ok(r) => move r
+        .Err(e) => return failed_pass(if e.kind is .TimedOut { "the browser hangs" } else { "the browser pass needs Python 3.11+" })
+    }
+    if result.timed_out { return failed_pass("the browser hangs") }
+    if !(result.status is .Code { code: 0 }) { return failed_pass(helper_message(result.stderr)) }
+    let .Some((head, page)) = read_report(result.stdout) else { return failed_pass("the browser helper answered something that is not a report") }
+    let headers: Vec<(str, str)> = [(h.name.clone(), h.value.trim()) for h in head.headers]
+    let tree = html.parse_html(page)
+    let raw: Vec<scrapalyser.ObservedCall> = [scrapalyser.ObservedCall { method: c.method.clone(), url: c.url.clone(), status: c.status, content_type: c.content_type.clone(), first_party: false } for c in head.calls]
+    BrowserPass {
+        attempt: scrapalyser.browser_attempt(head.status, headers, tree, page, head.settled)
+        calls: scrapalyser.observed_calls(head.url, raw)
+        screenshot: head.screenshot
+    }
+}
+
+pub fn browser_dump(o: Options) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
     if browser_refusal(o.urls[0]) is .Some(why) { return page_failure(why, o) }
     let seconds = std.num.max(1, o.timeout_s.ceil().to_u64())
     let args: Vec<str> = ["-P"]
-    for a in helper_args() { args.push(a.clone()) }
+    for a in helper_args(o.helper) { args.push(a.clone()) }
     args.push(o.urls[0].clone())
     args.push("$seconds")
     if o.show_browser { args.push("--show-browser") }
+    if o.screenshot is .Some(path) { args.push("--screenshot"); args.push(path.clone()) }
     // The helper keeps the time itself and says what it waited for. This limit is for a helper that hangs.
     let cmd = std.sys.Command { args, stdout: .Capture, stderr: .Inherit, timeout_ns: (seconds + 5) * 1_000_000_000, ..std.sys.command("python3") }
     let result = match move try std.sys.Process.run_status(cmd) {

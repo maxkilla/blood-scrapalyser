@@ -39,6 +39,9 @@ pub fn render_text(r: Report) -> str {
     if r.retry is .Some(rt) { lines.push("Retried: once, ${rt.waited_ms} ms after a ${rt.status} with Retry-After") }
     lines.push("Status: ${r.status}")
     if r.verdict is .Some(v) { lines.push("Strategy: ${strategy_label(v.strategy)} (${std.text.join(v.reasons, "; ")})") }
+    if r.attempts.len() > 1 { lines.push("Engines: ${engines_line(r.attempts)}") }
+    if !r.observed_api.is_empty() { lines.push("Observed API: ${observed_line(r.observed_api)}") }
+    if r.screenshot is .Some(shot) { lines.push("Screenshot: $shot") }
     match r.blocking {
         .Some(b) => {
             let detail = b.reason.clone()
@@ -112,6 +115,23 @@ pub fn render_text(r: Report) -> str {
     lines.push("Proxy: ${or_none(r.proxy)}")
     if r.search is .Some(s) { push_search_lines(mut lines, s) }
     std.text.join(lines, "\n")
+}
+
+/// The page's own calls first, JSON ones marked, five at most: "GET /api/items (200, application/json)".
+priv fn observed_line(calls: Vec<ObservedCall>) -> str {
+    let own: Vec<ObservedCall> = [c.clone() for c in calls if c.first_party]
+    let shown: Vec<str> = []
+    for c in own[..std.num.min(own.len(), 5)] {
+        let kind = if c.content_type.is_empty() { "" } else { ", ${c.content_type}" }
+        shown.push("${c.method} ${path_only(c.url)} (${c.status}$kind)")
+    }
+    let others = calls.len() - own.len()
+    let more = own.len() - shown.len()
+    let tail: Vec<str> = []
+    if more > 0 { tail.push("$more more of its own") }
+    if others > 0 { tail.push("${plural(others, "call", "calls")} to other sites") }
+    let head = if shown.is_empty() { "none to its own site" } else { std.text.join(shown, ", ") }
+    if tail.is_empty() { head } else { "$head; ${std.text.join(tail, ", ")}" }
 }
 
 /// The search section: a summary line, then one line per result.
