@@ -3,6 +3,21 @@
 ## Unreleased
 
 ### Scanning
+- Platform APIs: on Shopify, WordPress, WooCommerce, Ghost, Drupal and Squarespace, the public
+  JSON API is tried, and when it answers the verdict is `platform_api` ("use the platform API"),
+  naming the endpoint. Ghost and Squarespace are new technologies.
+- robots.txt names the path it judged and the rule that decided it: `allowed for / (crawl-delay:
+  2.0)`, `disallowed for /private/notes by Disallow: /private`. JSON gains `robots_txt.path` and
+  `robots_txt.rule`.
+- Antibot: Wordfence is new. DataDome (Server header, captcha-delivery.com, its `dd` page
+  object), HUMAN (renamed from PerimeterX; px-cloud and px-cdn hosts, Press & Hold), Imperva
+  (reese84, the Incapsula resource script, incident pages) and Sucuri (Cloudproxy server,
+  challenge cookie, block page) read more of their markers, including iframe sources and block
+  page text.
+- Block reasons from vendor pages: DataDome's interstitial and hard block, Sucuri's country
+  block and JavaScript challenge, Wordfence's block and rate limit.
+- Block page fixtures in `apps/scrapalyser/testdata/blockpages`, checked by the integration
+  test, with a script to capture real ones.
 
 ### fetch --browser
 - The Chrome helper is built into the binary and run with `python3 -c`: the binary alone is

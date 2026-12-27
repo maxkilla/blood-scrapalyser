@@ -89,8 +89,8 @@ replaced by `shop.example`.
 
 ## Install
 
-Each tagged release has a Linux x86-64 binary and an Apple silicon (arm64) macOS binary, with the
-Chrome helper for `fetch --browser` beside it:
+Each tagged release has a Linux x86-64 binary and an Apple silicon (arm64) macOS binary. Each is
+one file, with the Chrome helper for `fetch --browser` built in:
 
 ```bash
 tar -xzf scrapalyser-vX.Y.Z-macos-arm64.tar.gz    # or ...-linux-x64.tar.gz
@@ -180,8 +180,8 @@ licence (see `LICENSE-vein` and `NOTICE-vein`).
 `--dump` format; `--show-browser` opens a window, to pass a verification by hand. It runs Vein's
 helper, `scrapalyser-browser.py`, which is built into the binary; `$SCRAPALYSER_BROWSER_HELPER`
 can name another copy to run instead. After editing the helper, run
-`python3 tools/embed-browser-helper.py` to rebuild `browser_helper.blood`. It needs Python 3.11+, Playwright for Python and
-Google Chrome. Chrome uses its own network, through the helper's guard that only lets public HTTPS
+`python3 tools/embed-browser-helper.py` to rebuild `browser_helper.blood`. It needs Python
+3.11+, Playwright for Python and Google Chrome. Chrome uses its own network, through the helper's guard that only lets public HTTPS
 addresses through, so `--browser` takes no `--proxy`, cookies, `--user-agent` or
 `--allow-private-network`.
 
