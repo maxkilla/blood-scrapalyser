@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.2.0
 
 ### Renamed to sitescry
 - The tool is now **sitescry**: the binary, the help and version output, the MCP server's name,

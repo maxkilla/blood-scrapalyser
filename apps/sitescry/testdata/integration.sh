@@ -3,7 +3,8 @@
 # Run from the repository root: sh apps/sitescry/testdata/integration.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-bin=${SITESCRY_BIN:-/tmp/sitescry}
+# $SCRAPALYSER_BIN is the name from before the rename.
+bin=${SITESCRY_BIN:-${SCRAPALYSER_BIN:-/tmp/sitescry}}
 blood build sitescryapp.main -o "$bin"
 python3 -I "$here/site_server.py" & s1=$!
 python3 -I "$here/site_server.py" gz & s2=$!
