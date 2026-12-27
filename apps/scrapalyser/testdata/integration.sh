@@ -90,7 +90,7 @@ set +e
 err=$("$bin" "$base/" "http://127.0.0.1:1/" --allow-private-network --json --timeout 5); code=$?
 set -e
 [ $code -eq 1 ] || fail "network failure exit code: $code"
-echo "$err" | python3 -c "import json,sys; d=json.load(sys.stdin); e=d[1]; assert set(e)=={'url','error'} and e['url']=='http://127.0.0.1:1/'" || fail "error object shape"
+echo "$err" | python3 -c "import json,sys; d=json.load(sys.stdin); e=d[1]; assert set(e)=={'schema_version','url','error'} and e['schema_version']==1 and e['url']=='http://127.0.0.1:1/'" || fail "error object shape"
 
 out=$("$bin" http://127.0.0.1:8766/ --allow-private-network --json)
 echo "$out" | grep -q '"url": "http://127.0.0.1:8766/sitemap_index.xml"' || fail "raw gzip sitemap"
