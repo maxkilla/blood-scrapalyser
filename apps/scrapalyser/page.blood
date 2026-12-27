@@ -36,6 +36,12 @@ pub fn fetch_rendered(client: wire.Client, o: Options, url: str) -> Rendered
     needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.Random } {
     let deadline = std.sys.Clock.now() + (o.timeout_s * 1_000_000_000.0).to_u64()
     let .Some(jar) = jar_for(o, url) else { return .Failed("cannot make a cookie jar") }
+    if o.respect_robots {
+        let robots_url = match try std.url.parse(url) { .Ok(u) => "${origin_of(u)}/robots.txt", .Err(_) => return .Failed("this is not a URL: $url") }
+        let page = side_get(client, deadline, o, robots_url, jar, true)
+        let found: Option<scrapalyser.SidePage> = if page.status == 200 { .Some(page) } else { .None }
+        if robots_refusal(found, url) is .Some(why) { return .Failed(why) }
+    }
     let got = try fetch_page(client, deadline, o, url, mut jar)
     let page = match got {
         .Ok(f) => f

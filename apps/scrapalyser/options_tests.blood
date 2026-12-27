@@ -155,3 +155,17 @@ test "ndjson is one compact line per result" {
     let line = item_json_line(.Error { url: "https://x.test/", message: "timeout exceeded" })
     assert !line.contains("\n") && line.contains("\"error\":\"timeout exceeded\"")
 }
+
+test "respect robots is for scans and fetch" {
+    assert run_of(["https://a.test", "--search", "x", "--respect-robots"])?.respect_robots
+    assert run_of(["fetch", "https://a.test", "--respect-robots"])?.respect_robots
+    assert refused(["parse", "https://a.test", "--respect-robots"])
+    assert refused(["fetch", "https://a.test", "--browser", "--respect-robots"])
+}
+
+test "a search page that robots.txt disallows is refused only when asked" {
+    let robots: Option<scrapalyser.SidePage> = .Some(scrapalyser.SidePage { url: "https://a.test/robots.txt", status: 200, content_type: "text/plain", text: "User-agent: *\nDisallow: /search\n", gzip_ok: false })
+    assert robots_refusal(robots, "https://a.test/search?q=x") is .Some("robots.txt disallows /search?q=x (Disallow: /search), and --respect-robots is set")
+    assert robots_refusal(robots, "https://a.test/find?q=x") is .None
+    assert robots_refusal(.None, "https://a.test/search?q=x") is .None
+}

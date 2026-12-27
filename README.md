@@ -154,6 +154,7 @@ From `USAGE`:
 | `--fail-if-blocked` | Exit with status 3 when a page is blocked, for a CI check that a target can still be scraped |
 | `--urls-from FILE` | Scan the URLs in FILE too, one a line (`#` starts a comment); `-` reads them from standard input |
 | `--ndjson` | One JSON report a line, printed as soon as each URL is done (in the order they finish) |
+| `--respect-robots` | With `--search` (and for `fetch`), ask for no page that robots.txt disallows |
 | `--version` | Print the version |
 | `--help` | Print this help |
 
@@ -250,6 +251,14 @@ The report gains a `search` object (`null` without `--search`):
 | `error` | Why there are no results, for `no_search_found`, `blocked` and `failed` |
 
 The exit code stays 0 when the page was scanned; read `search.outcome` for the search itself.
+
+## Rate limits
+
+A page that answers 429 with a `Retry-After` of 10 seconds or less is asked for again once, after
+that wait, within `--timeout`; the report says so (`Retried:` and JSON `retry`). A longer wait, or
+a date, is not waited out: the page reads as rate limited. When robots.txt or a sitemap answers
+429, scrapalyser sends that site no more side requests (sitemaps, platform API probes, the search)
+and the verdict says to pace requests (`side_rate_limited`).
 
 ## Proxy and private-network behaviour
 

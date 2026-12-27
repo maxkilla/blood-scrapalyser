@@ -29,6 +29,11 @@
   so fetch that address instead". A bounce to an address only its script works out needs JS
   rendering.
 
+- A 429 with a `Retry-After` of 10 seconds or less is waited out and the page asked for again,
+  once (`retry` in JSON). A 429 to robots.txt or a sitemap stops the scan's other side requests
+  to that site (`side_rate_limited`), and the verdict says to pace requests.
+- `--respect-robots`: `fetch` refuses, and `--search` skips, a page that robots.txt disallows.
+
 ### fetch --browser
 - The Chrome helper is built into the binary and run with `python3 -c`: the binary alone is
   enough, with no `scrapalyser-browser.py` beside it. `$SCRAPALYSER_BROWSER_HELPER` still names

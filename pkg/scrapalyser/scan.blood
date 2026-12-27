@@ -8,6 +8,8 @@ pub fn scan(input: ScanInput) -> Report {
     r.final_url = input.final_url.clone()
     r.redirects = input.redirects.clone()
     r.timing = input.timing
+    r.retry = input.retry
+    r.side_rate_limited = input.side_rate_limited
     r.verdict = .Some(decide(r))
     r
 }

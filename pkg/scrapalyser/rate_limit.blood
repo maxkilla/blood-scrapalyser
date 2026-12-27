@@ -36,3 +36,16 @@ pub fn detect_rate_limit(headers: Vec<(str, str)>) -> RateLimitInfo {
     }
     r
 }
+
+/// The most scrapalyser waits on a 429's Retry-After before asking again, once.
+pub const MAX_RETRY_WAIT_S: f64 = 10.0
+
+/// How long a 429's Retry-After asks to wait, in milliseconds, when it is a number of seconds no
+/// longer than [[MAX_RETRY_WAIT_S]]. A date, or a longer wait, gives none: the scan does not wait.
+pub fn retry_wait_ms(status: u16, retry_after: Option<str>) -> Option<u64> {
+    if status != 429 { return .None }
+    let .Some(v) = retry_after else { return .None }
+    let s = std.num.parse_f64(v.trim()) catch { std.Malformed { .. } => return .None }
+    if !(s >= 0.0) || s > MAX_RETRY_WAIT_S { return .None }
+    .Some((s * 1000.0).to_u64())
+}

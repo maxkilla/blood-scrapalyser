@@ -80,7 +80,7 @@ priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
     }
     let blocked = scrapalyser.is_blocked(fetched.status, fetched.headers, fetched.tree, fetched.html)
     let side = if blocked { no_side_results() } else { side_phase(client, deadline, o, fetched.final_url, jar) }
-    if !blocked {
+    if !blocked && !side.rate_limited {
         side.platform = platform_probes(client, deadline, o, scrapalyser.platform_plan(fetched.final_url.href(), fetched.headers, fetched.tree), jar)
     }
     let input = scrapalyser.ScanInput {
@@ -88,12 +88,17 @@ priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
         headers: fetched.headers, cookies: fetched.cookies, html: fetched.html, tree: fetched.tree
         robots: side.robots, sitemap_candidates: side.candidates, sitemaps: side.pages, sitemap_declared_count: side.declared_count
         sitemap_children: side.children, sitemap_child_parents: side.child_parents, platform_pages: side.platform
-        redirects: fetched.redirects, timing: .Some(scrapalyser.Timing { total_ms: fetched.elapsed_ms, first_byte_ms: fetched.first_byte_ms })
+        side_rate_limited: side.rate_limited
+        redirects: fetched.redirects, retry: fetched.retry, timing: .Some(scrapalyser.Timing { total_ms: fetched.elapsed_ms, first_byte_ms: fetched.first_byte_ms })
     }
     let report = scrapalyser.scan(input)
     if o.proxy is .Some(p) { report.proxy = .Some(proxy_server(p)) }
     if o.search is .Some(query) {
-        report.search = .Some(search_site(client, deadline, o, input.tree, input.final_url, report, mut jar, query))
+        report.search = .Some(if side.rate_limited {
+            scrapalyser.search_info(query, scrapalyser.SEARCH_FAILED, .Some("the site answered 429 to scrapalyser's side requests, so its search was not run"))
+        } else {
+            search_site(client, deadline, o, input.tree, input.final_url, report, mut jar, query, input.robots)
+        })
     }
     .Report(report)
 }

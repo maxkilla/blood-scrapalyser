@@ -98,6 +98,12 @@ pub fn decide(r: Report) -> Verdict {
     if r.login_wall is .Some(lw) && lw.detected {
         reasons.push("a login is required (${lw.kind ?? "login"})")
     }
+    if r.side_rate_limited {
+        reasons.push("the site answered 429 to robots.txt or a sitemap, so scrapalyser stopped asking: pace your requests")
+    }
+    if r.retry is .Some(rt) {
+        reasons.push("the page answered ${rt.status} first and loaded after a ${rt.waited_ms} ms wait: pace your requests")
+    }
     if r.rate_limit.detected {
         reasons.push("the site sends rate limit headers${match r.rate_limit.limit { .Some(l) => " (limit $l)", .None => "" }}")
     }

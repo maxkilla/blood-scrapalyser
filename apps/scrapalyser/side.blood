@@ -23,6 +23,8 @@ pub struct SideResults {
     pub child_parents: Vec<str> = []
     /// One answer per probe of the page's platform plan.
     pub platform: Vec<scrapalyser.SidePage> = []
+    /// A side request answered 429: the rest were not sent.
+    pub rate_limited: bool = false
 }
 
 /// No side requests: what a blocked page gets.
@@ -154,6 +156,7 @@ pub fn side_phase(client: wire.Client, deadline_ns: u64, o: Options, final_url: 
     for path in ROBOTS_PATHS {
         let .Some(address) = resolve_on(origin, path) else { continue }
         let page = side_get(client, deadline_ns, o, address, jar, true)
+        if page.status == 429 { r.rate_limited = true; return r }
         if page.status == 200 && !page.text.trim().is_empty() {
             r.robots = .Some(page)
             break
@@ -168,16 +171,20 @@ pub fn side_phase(client: wire.Client, deadline_ns: u64, o: Options, final_url: 
     for i in 0..std.num.min(declared.len(), scrapalyser.MAX_SITEMAPS_CHECKED) {
         let page = side_get(client, deadline_ns, o, declared[i], jar, false)
         if scrapalyser.is_valid_sitemap(page) { any_valid = true }
+        let limited = page.status == 429
         r.candidates.push(declared[i].clone())
         r.pages.push(page)
+        if limited { r.rate_limited = true; return r }
     }
     // No declared sitemap, or none that works: the usual paths.
     if !any_valid {
         for path in SITEMAP_PATHS {
             let .Some(address) = resolve_on(origin, path) else { continue }
             let page = side_get(client, deadline_ns, o, address, jar, false)
+            let limited = page.status == 429
             r.candidates.push(address)
             r.pages.push(page)
+            if limited { r.rate_limited = true; return r }
         }
     }
     for i in 0..r.pages.len() {
@@ -185,8 +192,11 @@ pub fn side_phase(client: wire.Client, deadline_ns: u64, o: Options, final_url: 
         if !scrapalyser.is_valid_sitemap(r.pages[i]) { continue }
         let .Some(loc) = scrapalyser.first_index_child(r.pages[i]) else { continue }
         let .Some(child) = resolve_on(origin, loc) else { continue }
-        r.children.push(side_get(client, deadline_ns, o, child, jar, false))
+        let page = side_get(client, deadline_ns, o, child, jar, false)
+        let limited = page.status == 429
+        r.children.push(page)
         r.child_parents.push(r.candidates[i].clone())
+        if limited { r.rate_limited = true; return r }
     }
     r
 }

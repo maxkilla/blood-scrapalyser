@@ -101,6 +101,10 @@ pub struct Redirect {
     pub via: Option<str> = .None
 }
 
+/// A 429 answered with a short Retry-After, waited out and asked again once.
+@derive(std.Json, Copy)
+pub struct Retry { pub status: u16, pub waited_ms: u64 }
+
 /// How long the page took. Never set by the detectors, only by the CLI that timed the requests.
 @derive(std.Json, Copy)
 pub struct Timing {
@@ -119,6 +123,11 @@ pub struct Report {
     pub final_url: str = ""
     pub redirects: Vec<Redirect> = []
     pub timing: Option<Timing> = .None
+    /// The page answered 429 first, and was asked again after its Retry-After.
+    pub retry: Option<Retry> = .None
+    /// robots.txt or a sitemap answered 429, so scrapalyser stopped its own side requests: what
+    /// they would have found is missing.
+    pub side_rate_limited: bool = false
     pub scanned_at: str
     pub status: u16
     pub blocked: bool
@@ -165,6 +174,7 @@ pub struct ScanInput {
     pub final_url: str
     pub redirects: Vec<Redirect> = []
     pub timing: Option<Timing> = .None
+    pub retry: Option<Retry> = .None
     pub scanned_at: str
     pub status: u16
     /// Lowercased names, trimmed values, duplicates kept in order.
@@ -184,6 +194,8 @@ pub struct ScanInput {
     pub sitemap_child_parents: Vec<str> = []
     /// One answer per probe of `platform_plan`, in the same order.
     pub platform_pages: Vec<SidePage> = []
+    /// A robots.txt or sitemap request answered 429, and the CLI sent no more.
+    pub side_rate_limited: bool = false
 }
 
 /// The value of the first pair named `name`.

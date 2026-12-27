@@ -9,7 +9,9 @@ python3 -I "$here/site_server.py" & s1=$!
 python3 -I "$here/site_server.py" gz & s2=$!
 python3 -I "$here/site_server.py" wiki & s4=$!
 python3 -I "$here/site_server.py" wiki403 & s5=$!
-trap 'kill $s1 $s2 $s4 $s5 2>/dev/null || true' EXIT
+rllog=$(mktemp)
+python3 -I "$here/site_server.py" ratelimit "$rllog" & s7=$!
+trap 'kill $s1 $s2 $s4 $s5 $s7 2>/dev/null || true; rm -f "$rllog"' EXIT
 sleep 1
 fail() { echo "FAIL: $1"; exit 1; }
 base=http://127.0.0.1:8765
@@ -71,6 +73,28 @@ assert {x['url'].rsplit('/', 1)[1] for x in d} == {'slow1', 'cdn', 'blocked'}
 out=$(printf '%s\n' "$base/cdn" | "$bin" --urls-from - --allow-private-network --ndjson)
 [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ] || fail "urls from standard input: $out"
 rm -f "$list"
+
+# A 429 with a short Retry-After is waited out and asked again once; a long one is not.
+out=$("$bin" "$base/limited" --allow-private-network)
+echo "$out" | grep -qx "Status: 200" || fail "429 retried: $out"
+echo "$out" | grep -qx "Retried: once, 1000 ms after a 429 with Retry-After" || fail "retry line: $out"
+out=$("$bin" "$base/limited-long" --allow-private-network --timeout 5)
+echo "$out" | grep -qx "Status: 429" || fail "long Retry-After not waited: $out"
+# robots.txt answers 429: no sitemap or platform API request follows.
+out=$("$bin" http://127.0.0.1:8769/ --allow-private-network)
+echo "$out" | grep -q "the site answered 429 to robots.txt or a sitemap, so scrapalyser stopped asking" || fail "side 429 reason: $out"
+[ "$(sort -u "$rllog" | tr '\n' ' ')" = "/ /robots.txt " ] || fail "requests after a 429: $(cat "$rllog")"
+# --respect-robots: fetch refuses a disallowed page; --search skips a disallowed search page.
+set +e
+err=$("$bin" fetch "$base/private/notes" --allow-private-network --respect-robots 2>&1); code=$?
+set -e
+[ $code -eq 1 ] && echo "$err" | grep -q "robots.txt disallows /private/notes (Disallow: /private), and --respect-robots is set" || fail "fetch --respect-robots: $err"
+out=$("$bin" "$base/shop" --allow-private-network --json --search "brake pads" --respect-robots)
+echo "$out" | python3 -I -c "
+import json, sys
+s = json.load(sys.stdin)['search']
+assert s['outcome'] == 'failed' and 'robots.txt disallows /find' in s['error'], s
+" || fail "search --respect-robots: $out"
 
 # --fail-if-blocked: status 3 on a blocked page, 0 when every page can be scraped.
 set +e
@@ -350,7 +374,7 @@ ThreadingHTTPServer(("127.0.0.1", 8797), R).serve_forever()
 PY
 python3 -I "$proxydir/proxy.py" 8799 & s3=$!
 python3 -I "$proxydir/rproxy.py" 8797 "$proxydir/requests.log" & s6=$!
-trap 'kill $s1 $s2 $s3 $s4 $s5 $s6 2>/dev/null || true; rm -rf "$proxydir"' EXIT
+trap 'kill $s1 $s2 $s3 $s4 $s5 $s6 $s7 2>/dev/null || true; rm -rf "$proxydir" "$rllog"' EXIT
 sleep 1
 
 # A public page that redirects to the cloud metadata address, plain or written as IPv6, is refused.

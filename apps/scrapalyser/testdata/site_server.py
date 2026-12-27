@@ -8,7 +8,7 @@ PAGES = {
         b'<html><head><title>Shop</title><script type="application/ld+json">{"@type":"Product"}</script></head>'
         b'<body><div id="__next"><p>Hello</p></div><script id="__NEXT_DATA__" type="application/json">{"props":{"api":"https://api.shop.test/v1/items"}}</script>'
         b'<a href="/login">Sign in</a></body></html>'),
-  "/robots.txt": (200, {"Content-Type": "text/plain"}, b"User-agent: *\nDisallow: /private\nCrawl-delay: 2\nSitemap: /sitemap-products.xml\nSitemap: /dead.xml\n"),
+  "/robots.txt": (200, {"Content-Type": "text/plain"}, b"User-agent: *\nDisallow: /private\nDisallow: /find\nCrawl-delay: 2\nSitemap: /sitemap-products.xml\nSitemap: /dead.xml\n"),
   "/sitemap-products.xml": (200, {"Content-Type": "application/xml"}, SITEMAP),
   "/old": (301, {"Location": "/"}, b""),
   "/account": (302, {"Location": "/login?next=/account"}, b""),
@@ -34,6 +34,7 @@ PAGES = {
   "/jsbounce": (200, {"Content-Type": "text/html"}, b'<html><body><p>One moment...</p><script>window.location.href = "/shop";</script></body></html>'),
   "/blocked": (403, {"Content-Type": "text/html", "cf-ray": "8abc-SJC", "Server": "cloudflare"}, b"<title>Attention Required!</title>error code: 1020"),
 }
+LIMITED = {}
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path
@@ -56,6 +57,13 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body)))
                 self.end_headers(); self.wfile.write(body); return
             self.send_response(302); self.send_header("Location", "/login?next=/members"); self.send_header("Content-Length", "0"); self.end_headers(); return
+        if p in ('/limited', '/limited-long'):
+            # 429 with Retry-After the first time, the page the second.
+            LIMITED[p] = LIMITED.get(p, 0) + 1
+            if LIMITED[p] == 1 or p == '/limited-long':
+                self.send_response(429); self.send_header("Retry-After", "1" if p == '/limited' else "60")
+                self.send_header("Content-Length", "0"); self.end_headers(); return
+            p = '/cdn'
         if p.startswith('/fixture/'):
             # A saved response from testdata/blockpages, replayed with its status and headers.
             import os, re
@@ -96,6 +104,17 @@ if len(sys.argv) > 1 and sys.argv[1] in ("wiki", "wiki403"):
         http.server.ThreadingHTTPServer(("127.0.0.1", 8767), H).serve_forever()
     PAGES["/w/rest.php/site/v1/sitemap/0"] = (403, {"Content-Type": "text/html"}, b"<p>Please set a user-agent</p>")
     http.server.ThreadingHTTPServer(("127.0.0.1", 8768), H).serve_forever()
+# "ratelimit": robots.txt answers 429. Port 8769. Every request is logged to the file in argv[2],
+# so the test can check that nothing more was asked for.
+if len(sys.argv) > 1 and sys.argv[1] == "ratelimit":
+    LOG = sys.argv[2]
+    class RL(H):
+        def do_GET(self):
+            with open(LOG, "a") as f: f.write(self.path + "\n")
+            super().do_GET()
+    PAGES = {"/": (200, {"Content-Type": "text/html"}, b'<html><head><meta name="generator" content="WordPress 6.6"></head><body><p>A blog.</p></body></html>'),
+             "/robots.txt": (429, {"Retry-After": "120"}, b"")}
+    http.server.ThreadingHTTPServer(("127.0.0.1", 8769), RL).serve_forever()
 if len(sys.argv) > 1 and sys.argv[1] == "gz":
     PAGES = {"/": (200, {"Content-Type": "text/html"}, b"<p>static page</p>"),
              "/sitemap_index.xml": (200, {"Content-Type": "text/plain"}, gzip.compress(SITEMAP))}

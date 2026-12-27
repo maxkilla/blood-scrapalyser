@@ -139,6 +139,8 @@ pub struct Fetched {
     pub elapsed_ms: u64 = 0
     /// From the final request to its first answer (status and headers).
     pub first_byte_ms: u64 = 0
+    /// Set when a 429 was waited out and the page asked for again.
+    pub retry: Option<scrapalyser.Retry> = .None
 }
 
 /// Whole milliseconds from one clock reading to a later one.
@@ -213,6 +215,7 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
     let count: u64 = 0
     let started = std.sys.Clock.now()
     let hops: Vec<scrapalyser.Redirect> = []
+    let retry: Option<scrapalyser.Retry> = .None
     loop {
         if url.scheme != "http" && url.scheme != "https" { fail fetch_error("only http and https can be scanned, not ${url.scheme}") }
         refuse_private_host(o, url)?
@@ -238,7 +241,14 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
                     let _ = jar.take_set_cookie(std.text.from_utf8_lossy(value), url)
                 }
                 let location = answer.headers.get("location")
-                if is_redirect(answer.status) && location is .Some(to) {
+                // A 429 with a short Retry-After is waited out and asked again, once, within the deadline.
+                let wait = scrapalyser.retry_wait_ms(answer.status, answer.headers.get("retry-after"))
+                let can_wait = match wait { .Some(ms) => retry.is_none() && remaining_ns(deadline_ns) > (ms + 1000) * 1_000_000, .None => false }
+                if can_wait && wait is .Some(ms) {
+                    std.sys.Clock.sleep(std.time.Duration { ns: (ms * 1_000_000).to_i64() })
+                    retry = .Some(scrapalyser.Retry { status: answer.status, waited_ms: ms })
+                    next = .Some(url.clone())
+                } else if is_redirect(answer.status) && location is .Some(to) {
                     if count == MAX_REDIRECTS { fail fetch_error("more than $MAX_REDIRECTS redirects") }
                     count += 1
                     let resolved = try url.resolve(to)
@@ -270,7 +280,7 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
                         return Fetched {
                             url: url_text.clone(), final_url: url.clone(), status: answer.status
                             headers, cookies, tree, html: text, body, content_type
-                            redirects: hops, elapsed_ms: ms_between(started, std.sys.Clock.now()), first_byte_ms: ms_between(sent_at, answered_at)
+                            redirects: hops, elapsed_ms: ms_between(started, std.sys.Clock.now()), first_byte_ms: ms_between(sent_at, answered_at), retry
                         }
                     }
                 }

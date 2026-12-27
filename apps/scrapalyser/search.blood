@@ -5,7 +5,7 @@ namespace scrapapp
 pub const MAX_SEARCH_TRIES: u64 = 3
 
 /// Finds the site's search on the fetched page and runs `query` through it, within the URL's deadline.
-pub fn search_site(client: wire.Client, deadline_ns: u64, o: Options, tree: dom.DomTree, page_url: str, report: scrapalyser.Report, mut jar: net.CookieJar, query: str) -> scrapalyser.SearchInfo
+pub fn search_site(client: wire.Client, deadline_ns: u64, o: Options, tree: dom.DomTree, page_url: str, report: scrapalyser.Report, mut jar: net.CookieJar, query: str, robots: Option<scrapalyser.SidePage>) -> scrapalyser.SearchInfo
     needs { wire.Services, wire.Resolver, std.sys.Dns } {
     if report.blocked {
         return scrapalyser.search_info(query, scrapalyser.SEARCH_BLOCKED, .Some("the page itself is blocked, so its search was not looked for"))
@@ -23,6 +23,12 @@ pub fn search_site(client: wire.Client, deadline_ns: u64, o: Options, tree: dom.
     for i in 0..std.num.min(candidates.len(), MAX_SEARCH_TRIES) {
         let c = candidates[i]
         let url = scrapalyser.fill_search(c.template, query)
+        if o.respect_robots && robots_refusal(robots, url) is .Some(why) {
+            attempts.push(scrapalyser.SearchAttempt { source: c.source.clone(), url: url.clone(), status: 0, hits: 0, blocked: false, error: .Some(why) })
+            results.push([])
+            js.push(.None)
+            continue
+        }
         let got = try fetch_page(client, deadline_ns, o, url, mut jar)
         match got {
             .Err(e) => {
@@ -46,4 +52,12 @@ pub fn search_site(client: wire.Client, deadline_ns: u64, o: Options, tree: dom.
         }
     }
     scrapalyser.search_outcome(query, attempts, results, js)
+}
+
+/// Why --respect-robots keeps scrapalyser from asking for `url`, or none when robots.txt allows it.
+pub fn robots_refusal(robots: Option<scrapalyser.SidePage>, url: str) -> Option<str> {
+    let rb = scrapalyser.evaluate_robots(robots, url)
+    if !(rb.allowed is .Some(false)) { return .None }
+    let rule = match rb.rule { .Some(r) => " ($r)", .None => "" }
+    .Some("robots.txt disallows ${rb.path ?? url}$rule, and --respect-robots is set")
 }
