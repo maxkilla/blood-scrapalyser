@@ -1,0 +1,36 @@
+name: Debug macOS proxy
+on:
+  push:
+    branches: [debug-macos-proxy]
+jobs:
+  debug:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Blood
+        run: |
+          ver=$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)
+          curl -fsSL --retry 5 --retry-all-errors -o /tmp/install.sh "https://raw.githubusercontent.com/anomalyco/blood/v$ver/tools/install/install.sh"
+          sh /tmp/install.sh --version "$ver"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: OpenSSL
+        run: |
+          for f in $(brew list --formula | grep -E '^openssl(@|$)'); do brew unlink "$f" || true; done
+          brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+          brew link --force --overwrite openssl@3
+          rm -f /opt/homebrew/lib/libssl*.dylib /opt/homebrew/lib/libcrypto*.dylib
+      - run: blood build scrapapp.main -o /tmp/scrapalyser
+      - name: Probe the proxy path
+        run: |
+          set -x
+          python3 --version
+          sed -n '/cat > "$proxydir\/rproxy.py"/,/^PY$/p' apps/scrapalyser/testdata/integration.sh | sed '1d;$d' > /tmp/rproxy.py
+          python3 -I /tmp/rproxy.py 8797 /tmp/req.log & sleep 2
+          lsof -nP -iTCP:8797 -sTCP:LISTEN || true
+          curl -sv -m 5 -x http://127.0.0.1:8797 http://1.1.1.1/hop -o /dev/null || true
+          cat /tmp/req.log || true
+          /tmp/scrapalyser --proxy http://127.0.0.1:8797 http://1.1.1.1/hop --timeout 5 || true
+          cat /tmp/req.log || true
+          /tmp/scrapalyser --proxy http://127.0.0.1:8797 http://1.1.1.1/ --timeout 5 --json | head -c 600 || true
+          cat /tmp/req.log || true
+          /tmp/scrapalyser --proxy http://localhost:8797 http://1.1.1.1/hop --timeout 5 || true
