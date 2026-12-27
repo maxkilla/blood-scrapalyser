@@ -48,6 +48,15 @@
   `@`, so a password may hold `@` and `:`.
 - A proxy that answers 407 is reported as "the proxy refused the credentials (407)", or that it
   wants them when none were given; a SOCKS proxy that refuses the login says so too.
+### Engines
+- `--try-browser` (`--engine auto`) opens the page in Chrome when the plain fetch is blocked or
+  the page needs JavaScript, and `--engine browser` every time. Each try is in the report
+  (`attempts: [{engine, status, passed, blocking, note}]`, text line `Engines:`), and Chrome's
+  result decides the verdict: through where the plain fetch was refused is `js_rendering`, refused
+  too is `residential_ip`, a captcha in Chrome is `blocked`. The MCP `scan` tool takes `engine`.
+- The XHR and fetch calls the page makes in Chrome go in `observed_api` (text line `Observed
+  API:`), its own site first; first-party JSON endpoints are named in the verdict.
+- `--screenshot FILE` saves Chrome's window, in a scan with Chrome and with `fetch --browser`.
 
 ### fetch --browser
 - The Chrome helper is built into the binary and run with `python3 -c`: the binary alone is

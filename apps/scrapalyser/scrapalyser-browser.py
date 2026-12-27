@@ -1,12 +1,17 @@
 """Opens a page in Chrome and pipes its address and DOM to scrapalyser. The session is empty and ends with the page,
 unless a profile is given.
 
-    python3 scrapalyser-browser.py URL SECONDS [--show-browser]
+    python3 scrapalyser-browser.py URL SECONDS [--show-browser] [--report] [--screenshot FILE]
+
+With --report, the first line is JSON instead of the address: the address, the status, the headers, the
+XHR and fetch calls the page made, and whether the page settled. A refused page is then reported, not an
+error. --screenshot writes a PNG of the window.
 
 Vein's apps/vein/vein-browser.py (https://github.com/ferdiunal/vein, commit 69159ebe), Apache License 2.0,
 with its messages renamed. It needs Python 3.11+, Playwright for Python and Google Chrome.
 """
 import ipaddress
+import json
 import os
 import re
 import shutil
@@ -326,8 +331,26 @@ CAPTURE = r"""
 """
 
 
-def render(url, seconds, visible, profile=None):
+# The XHR and fetch calls a page makes, as the page answered them. At most this many, the first ones.
+MOST_CALLS = 200
+
+
+def record_call(calls, response):
+    """Notes one response if the page asked for it from a script. Playwright calls this from its own loop,
+    so it must not raise."""
+    try:
+        request = response.request
+        if request.resource_type not in ("xhr", "fetch") or len(calls) >= MOST_CALLS:
+            return
+        calls.append({"method": request.method, "url": request.url.partition('#')[0][:2000], "status": response.status,
+                      "content_type": response.headers.get("content-type", "").split(";")[0].strip().lower()})
+    except Exception:
+        pass
+
+
+def render(url, seconds, visible, profile=None, report=False, screenshot=None):
     deadline = monotonic() + seconds
+    calls, meta = [], {"status": 0, "headers": [], "settled": True, "screenshot": False}
 
     def left():
         return max(1, int((deadline - monotonic()) * 1000))
@@ -352,14 +375,34 @@ def render(url, seconds, visible, profile=None):
                     proxy={"server": f"http://127.0.0.1:{proxy.server_address[1]}"}) as page:
                 if visible and sys.stderr.isatty():
                     print("Complete any verification in the browser window.", file=sys.stderr)
+                if report:
+                    page.on("response", lambda answer: record_call(calls, answer))
                 response = page.goto(url, wait_until="domcontentloaded", timeout=left())
-                if response and response.status >= 400 and not visible:
+                if response:
+                    meta["status"], meta["headers"] = response.status, [{"name": k.lower(), "value": v} for k, v in response.headers.items()]
+                refused = bool(response) and response.status >= 400 and not visible
+                if refused and not report:
                     raise RuntimeError(f"The server answered {response.status}.")
-                page.wait_for_function(READY, arg=min(5, seconds / 2) * 1000, polling=200, timeout=left())
+                if not refused:
+                    try:
+                        page.wait_for_function(READY, arg=min(5, seconds / 2) * 1000, polling=200, timeout=left())
+                    except TimeoutError:
+                        # A challenge that never clears is what a report is about. Then the page goes as it is.
+                        if not report:
+                            raise
+                        meta["settled"] = False
                 born = page.evaluate("performance.timeOrigin")
                 address, html = page.url, page.evaluate(CAPTURE)
+                if screenshot:
+                    try:
+                        page.screenshot(path=screenshot, timeout=min(10_000, left()))
+                        meta["screenshot"] = True
+                    except Error:
+                        pass
                 # A page can reload or lead elsewhere meanwhile. Then the one from before is the one to print.
                 try:
+                    if refused or not meta["settled"]:
+                        raise Error("nothing more to load")
                     most = min(10_000, left() // 2)
                     page.wait_for_function(SCROLL, arg=most, timeout=min(most + 1000, left()))
                     scrolled = page.evaluate(CAPTURE)
@@ -370,7 +413,8 @@ def render(url, seconds, visible, profile=None):
                 html = html.encode("utf-8")
                 if len(html) > 32 * 1024 * 1024:
                     raise RuntimeError("Rendered HTML exceeds 32 MiB.")
-                return address, html
+                meta["url"], meta["calls"] = address, calls
+                return (meta if report else address), html
     except TimeoutError:
         hint = "" if visible else " If verification is needed, try --show-browser."
         raise RuntimeError("The page timed out." + hint) from None
@@ -381,8 +425,11 @@ def render(url, seconds, visible, profile=None):
 if __name__ == "__main__":
     try:
         own = sys.argv[sys.argv.index("--profile") + 1] if "--profile" in sys.argv else None
-        address, html = render(sys.argv[1], int(sys.argv[2]), "--show-browser" in sys.argv, own)
-        sys.stdout.buffer.write(address.encode("utf-8") + b"\n")
+        shot = sys.argv[sys.argv.index("--screenshot") + 1] if "--screenshot" in sys.argv else None
+        report = "--report" in sys.argv
+        head, html = render(sys.argv[1], int(sys.argv[2]), "--show-browser" in sys.argv, own, report, shot)
+        line = json.dumps(head, ensure_ascii=True) if report else head
+        sys.stdout.buffer.write(line.encode("utf-8") + b"\n")
         sys.stdout.buffer.write(html)
     except (RuntimeError, ValueError, OSError) as error:
         print(f"scrapalyser: {error}", file=sys.stderr)

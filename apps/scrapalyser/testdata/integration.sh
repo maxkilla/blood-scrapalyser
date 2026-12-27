@@ -270,6 +270,21 @@ echo "$out" | grep -qx "Repeat: 3 scans, blocked 1/3, verdict unstable (static_f
 echo "$out" | grep -q "^Strategy: needs residential IP (blocked in 1 of 3 scans: the site judges requests one by one" || fail "repeat verdict: $out"
 out=$("$bin" "$base/cdn" --allow-private-network --repeat 2 --json)
 echo "$out" | grep -q '"stable": true' || fail "repeat stable in JSON: $out"
+# Scan engines. The local site is plain http, so Chrome's pass is refused before it starts, and the
+# report says so; Chrome itself is covered by the stand-in helper in browser_tests.blood.
+out=$("$bin" "$base/fixture/cloudflare-challenge" --allow-private-network --try-browser)
+echo "$out" | grep -qx "Engines: static 403 (refused: js_challenge), browser (Chrome opens only public HTTPS links without credentials)" || fail "engines line: $out"
+echo "$out" | grep -q "the browser pass did not run: Chrome opens only public HTTPS links" || fail "engines verdict: $out"
+out=$("$bin" "$base/" --allow-private-network --try-browser --json)
+echo "$out" | grep -q '"engine": "static"' || fail "attempts in JSON: $out"
+echo "$out" | grep -q '"engine": "browser"' && fail "auto ran Chrome on a page that needs none: $out"
+out=$("$bin" "$base/" --allow-private-network)
+echo "$out" | grep -q "^Engines:" && fail "an Engines line without Chrome: $out"
+set +e
+"$bin" "$base/" --screenshot /tmp/shot.png >/dev/null 2>&1; code=$?
+"$bin" "$base/" --try-browser --proxy http://127.0.0.1:9 >/dev/null 2>&1; code2=$?
+set -e
+[ $code -eq 2 ] && [ $code2 -eq 2 ] || fail "--screenshot without Chrome, or Chrome with a proxy, was accepted: $code $code2"
 
 # The accessibility tree, through fetch and parse.
 out=$("$bin" fetch "$base/shop" --allow-private-network --accessibility)
