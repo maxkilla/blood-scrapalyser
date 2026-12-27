@@ -40,3 +40,50 @@ jobs:
             /tmp/scrapalyser
             /tmp/scrapalyser-browser.py
           if-no-files-found: error
+
+  # Apple silicon. Blood cannot cross-compile this from Linux (pkg/wire's C shim needs the macOS
+  # SDK and OpenSSL), so it builds on a macOS runner. OpenSSL is linked statically, so the binary
+  # runs on a Mac without Homebrew.
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Blood (version pinned in workspace.blood)
+        run: |
+          ver=$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)
+          curl -fsSL --retry 5 --retry-all-errors -o /tmp/install.sh "https://raw.githubusercontent.com/anomalyco/blood/v$ver/tools/install/install.sh"
+          sh /tmp/install.sh --version "$ver"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: OpenSSL from Homebrew, linked statically
+        run: |
+          brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+          ssl=$(brew --prefix openssl@3)
+          mkdir -p /tmp/ssl-static
+          ln -sf "$ssl/lib/libssl.a" "$ssl/lib/libcrypto.a" /tmp/ssl-static/
+          echo "CPATH=$ssl/include" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=/tmp/ssl-static" >> "$GITHUB_ENV"
+
+      - run: blood --version
+      - run: blood test pkg/scrapalyser pkg/suffix pkg/dump pkg/mcp apps/scrapalyser
+      - run: blood build scrapapp.main -o /tmp/scrapalyser
+      - name: The binary needs no Homebrew library
+        run: |
+          otool -L /tmp/scrapalyser
+          if otool -L /tmp/scrapalyser | grep -Eiq "homebrew|openssl|libssl|libcrypto"; then echo "linked to a Homebrew library"; exit 1; fi
+          /tmp/scrapalyser --version
+      - name: Integration test against a local site
+        run: sh apps/scrapalyser/testdata/integration.sh
+        env:
+          SCRAPALYSER_BIN: /tmp/scrapalyser
+      - name: Put the Chrome helper next to the binary
+        run: cp apps/scrapalyser/scrapalyser-browser.py /tmp/scrapalyser-browser.py
+      - name: Save the macOS binary
+        uses: actions/upload-artifact@v5
+        with:
+          name: scrapalyser-macos-arm64
+          path: |
+            /tmp/scrapalyser
+            /tmp/scrapalyser-browser.py
+          if-no-files-found: error
