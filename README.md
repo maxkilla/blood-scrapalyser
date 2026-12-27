@@ -23,7 +23,7 @@ CDN: none
 Technology: Next.js
 JS required: true
 API endpoints: https://api.shop.test/v1/items
-Embedded data: JSON-LD (schema.org), Next.js (__NEXT_DATA__)
+Embedded data: JSON-LD (schema.org) in script[type="application/ld+json"] (<1 KB; Product), Next.js (__NEXT_DATA__) in script#__NEXT_DATA__ (<1 KB)
 robots.txt: allowed for / (crawl-delay: 2.0)
 Sitemap: https://shop.example/sitemap-products.xml (1 valid, 2 declared in robots)
 Rate limit: detected (limit: 60, remaining: none, reset: none, retry-after: none, policy: none)
@@ -142,7 +142,7 @@ From `USAGE`:
 |------|-------------|
 | `--json` | Print JSON instead of the text report |
 | `--search QUERY` | Find the site's own search and run QUERY through it; results go in the report |
-| `--proxy URL` | Send requests through a proxy (`$SCRAPALYSER_PROXY` env var) |
+| `--proxy URL` | Send requests through a proxy (`$SCRAPALYSER_PROXY` env var); also `USER:PASS@HOST:PORT`, `HOST:PORT:USER:PASS` or `HOST:PORT` as providers hand them out |
 | `--timeout SEC` | Time limit for each URL, page and side requests (default: 30) |
 | `--workers N` | URLs scanned at the same time (default: 4) |
 | `--save PATH` | Write the report of a single URL to PATH |
@@ -155,6 +155,7 @@ From `USAGE`:
 | `--urls-from FILE` | Scan the URLs in FILE too, one a line (`#` starts a comment); `-` reads them from standard input |
 | `--ndjson` | One JSON report a line, printed as soon as each URL is done (in the order they finish) |
 | `--respect-robots` | With `--search` (and for `fetch`), ask for no page that robots.txt disallows |
+| `--repeat N` | Scan each page N times (at most 20), a second apart, and report whether the answer holds |
 | `--engine ENGINE` | `static` (default): the plain fetch only; `auto`: Chrome too when the plain fetch is blocked or the page needs JavaScript; `browser`: Chrome every time |
 | `--try-browser` | Same as `--engine auto` |
 | `--screenshot FILE` | With Chrome, save a PNG of its window (one URL) |

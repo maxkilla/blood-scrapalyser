@@ -264,6 +264,12 @@ if ! python3 -c "import playwright" 2>/dev/null; then
     [ $code -eq 1 ] && echo "$err" | grep -Eq "Install Playwright|Chrome needs a public HTTPS" || fail "built-in browser helper did not run: $err"
 fi
 
+# --repeat: the page is asked for again, and a site that refuses every second visit is unstable.
+out=$("$bin" "$base/flaky" --allow-private-network --repeat 3)
+echo "$out" | grep -qx "Repeat: 3 scans, blocked 1/3, verdict unstable (static_fetch, residential_ip, static_fetch)" || fail "repeat line: $out"
+echo "$out" | grep -q "^Strategy: needs residential IP (blocked in 1 of 3 scans: the site judges requests one by one" || fail "repeat verdict: $out"
+out=$("$bin" "$base/cdn" --allow-private-network --repeat 2 --json)
+echo "$out" | grep -q '"stable": true' || fail "repeat stable in JSON: $out"
 # Scan engines. The local site is plain http, so Chrome's pass is refused before it starts, and the
 # report says so; Chrome itself is covered by the stand-in helper in browser_tests.blood.
 out=$("$bin" "$base/fixture/cloudflare-challenge" --allow-private-network --try-browser)
@@ -400,10 +406,30 @@ class R(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 ThreadingHTTPServer(("127.0.0.1", 8797), R).serve_forever()
 PY
+# A proxy that refuses every login, in the shape providers hand out: HOST:PORT:USER:PASS.
+cat > "$proxydir/deny.py" <<'PY'
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+class D(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def refuse(self):
+        self.send_response(407); self.send_header("Proxy-Authenticate", 'Basic realm="p"')
+        self.send_header("Content-Length", "0"); self.end_headers()
+    do_GET = do_CONNECT = refuse
+ThreadingHTTPServer(("127.0.0.1", 8796), D).serve_forever()
+PY
 python3 -I "$proxydir/proxy.py" 8799 & s3=$!
 python3 -I "$proxydir/rproxy.py" 8797 "$proxydir/requests.log" & s6=$!
-trap 'kill $s1 $s2 $s3 $s4 $s5 $s6 $s7 2>/dev/null || true; rm -rf "$proxydir" "$rllog"' EXIT
-for port in 8797 8799; do wait_port $port; done
+python3 -I "$proxydir/deny.py" & s8=$!
+trap 'kill $s1 $s2 $s3 $s4 $s5 $s6 $s7 $s8 2>/dev/null || true; rm -rf "$proxydir" "$rllog"' EXIT
+for port in 8796 8797 8799; do wait_port $port; done
+
+for target in http://1.1.1.1/ https://1.1.1.1/; do
+    set +e
+    out=$("$bin" --proxy "127.0.0.1:8796:user:p@ss:word" "$target" 2>&1); code=$?
+    set -e
+    [ $code -eq 1 ] && echo "$out" | grep -q "the proxy refused the credentials (407)" || fail "407 from the proxy ($target): $out"
+    echo "$out" | grep -q "p@ss" && fail "the proxy password was shown: $out"
+done
 
 # A public page that redirects to the cloud metadata address, plain or written as IPv6, is refused.
 for hop in hop hop6; do

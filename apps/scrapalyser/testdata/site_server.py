@@ -64,6 +64,14 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.send_response(429); self.send_header("Retry-After", "1" if p == '/limited' else "60")
                 self.send_header("Content-Length", "0"); self.end_headers(); return
             p = '/cdn'
+        if p == '/flaky':
+            # Every second visit is refused, as a site that judges each request on its own.
+            LIMITED[p] = LIMITED.get(p, 0) + 1
+            if LIMITED[p] % 2 == 0:
+                body = b'<p>Access denied</p>'
+                self.send_response(403); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body)))
+                self.end_headers(); self.wfile.write(body); return
+            p = '/cdn'
         if p.startswith('/fixture/'):
             # A saved response from testdata/blockpages, replayed with its status and headers.
             import os, re

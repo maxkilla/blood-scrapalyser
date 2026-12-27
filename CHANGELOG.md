@@ -33,6 +33,21 @@
   to that site (`side_rate_limited`), and the verdict says to pace requests.
 - `--respect-robots`: `fetch` refuses, and `--search` skips, a page that robots.txt disallows.
 
+### Scans
+- `--repeat N` scans each page N times, a second apart (the repeats fetch the page only), and
+  reports whether the answer holds: `Repeat: 3 scans, blocked 2/3, verdict unstable (...)`, JSON
+  `repeat: {runs, blocked, statuses, strategies, stable}`. Blocked some of the time leads the
+  verdict and makes it `residential_ip`: the site judges requests one by one.
+- The text report's embedded data names each source's selector, rounded size and JSON-LD schema
+  types: `JSON-LD (schema.org) in script[type="application/ld+json"] (~21 KB; ItemList,
+  BreadcrumbList)`.
+
+### Proxies
+- `--proxy` and `$SCRAPALYSER_PROXY` take the shapes providers hand out: `USER:PASS@HOST:PORT`,
+  `HOST:PORT:USER:PASS` and `HOST:PORT`, with or without a scheme. The host starts after the last
+  `@`, so a password may hold `@` and `:`.
+- A proxy that answers 407 is reported as "the proxy refused the credentials (407)", or that it
+  wants them when none were given; a SOCKS proxy that refuses the login says so too.
 ### Engines
 - `--try-browser` (`--engine auto`) opens the page in Chrome when the plain fetch is blocked or
   the page needs JavaScript, and `--engine browser` every time. Each try is in the report
