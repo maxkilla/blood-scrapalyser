@@ -28,7 +28,6 @@
   as `client_redirect` and leads the verdict: "this page is a bounce: it sends the browser to ...,
   so fetch that address instead". A bounce to an address only its script works out needs JS
   rendering.
-
 - A 429 with a `Retry-After` of 10 seconds or less is waited out and the page asked for again,
   once (`retry` in JSON). A 429 to robots.txt or a sitemap stops the scan's other side requests
   to that site (`side_rate_limited`), and the verdict says to pace requests.
