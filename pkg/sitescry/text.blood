@@ -83,6 +83,10 @@ pub fn render_text(r: Report) -> str {
             for n in p.notes { parts.push(n.clone()) }
             lines.push("Platform API: ${std.text.join(parts, "; ")}")
         }
+        if r.openapi is .Some(spec) && spec.found {
+            let version = match spec.version { .Some(v) => " (OpenAPI $v)", .None => "" }
+            lines.push("OpenAPI: spec at ${path_only(spec.url ?? "")}$version")
+        }
         if r.client_redirect is .Some(c) {
             let how = if c.kind == "meta_refresh" { "meta refresh${match c.delay_s { .Some(d) => " after ${show_delay(d)} s", .None => "" }}" } else { "JavaScript" }
             lines.push("Client redirect: $how to ${or_none(c.target)}")
@@ -134,19 +138,26 @@ pub fn render_text(r: Report) -> str {
     std.text.join(lines, "\n")
 }
 
-/// The page's own calls first, JSON ones marked, five at most: "GET /api/items (200, application/json)".
+/// The page's own calls first, JSON ones marked, five at most: "GET /api/items (200,
+/// application/json)". A hosted backend keeps its host; trackers are counted, not shown.
 priv fn observed_line(calls: Vec<ObservedCall>) -> str {
     let own: Vec<ObservedCall> = [c.clone() for c in calls if c.first_party]
     let shown: Vec<str> = []
     for c in own[..std.num.min(own.len(), 5)] {
         let kind = if c.content_type.is_empty() { "" } else { ", ${c.content_type}" }
-        shown.push("${c.method} ${path_only(c.url)} (${c.status}$kind)")
+        let backend = if c.kind == CALL_DATA_BACKEND {
+            let host = match try std.url.parse(c.url) { .Ok(u) => u.host.clone(), .Err(_) => "" }
+            ", hosted backend $host"
+        } else { "" }
+        shown.push("${c.method} ${path_only(c.url)} (${c.status}$kind$backend)")
     }
-    let others = calls.len() - own.len()
+    let others = [c.clone() for c in calls if c.kind == CALL_THIRD_PARTY].len()
+    let trackers = [c.clone() for c in calls if c.kind == CALL_TRACKER].len()
     let more = own.len() - shown.len()
     let tail: Vec<str> = []
     if more > 0 { tail.push("$more more of its own") }
     if others > 0 { tail.push("${plural(others, "call", "calls")} to other sites") }
+    if trackers > 0 { tail.push("${plural(trackers, "tracker call", "tracker calls")}") }
     let head = if shown.is_empty() { "none to its own site" } else { std.text.join(shown, ", ") }
     if tail.is_empty() { head } else { "$head; ${std.text.join(tail, ", ")}" }
 }

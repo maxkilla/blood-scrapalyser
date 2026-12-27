@@ -51,6 +51,31 @@ priv const INLINE_PATTERNS: [str; 3] = [
     "(?:url|endpoint|apiUrl|baseUrl)\\s*[=:]\\s*['\"`](https?://[^'\"`\\s]{10,})['\"`]",
 ]
 
+/// Substrings that mark a call as tracking, ads or page furniture rather than the site's data.
+/// The list follows chetanty/machine_internet (Apache License 2.0); the excluded domains above
+/// cover the rest.
+priv const TRACKER_MARKS: [str; 24] = [
+    "google-analytics", "googletagmanager", "doubleclick", "facebook.net", "analytics"
+    "tracking", "telemetry", "segment.io", "mixpanel", "amplitude", "hotjar", "intercom"
+    "onetrust", "moatads", "pubmatic", "adnxs", "criteo", "taboola", "outbrain", "bidswitch"
+    "scorecard", "quantserve", "adsystem", "recaptcha"
+]
+
+/// More of the same, in the address rather than the host.
+priv const TRACKER_PATH_MARKS: [str; 7] = [
+    "cdn.jsdelivr", "unpkg.com", "cdnjs.cloudflare", "/cdn-cgi/", "challenges.cloudflare"
+    "cloudflareinsights", "clarity.ms"
+]
+
+/// Whether a call's address is a tracker, an ad or page furniture: never the site's data API.
+pub fn is_tracker_url(url: str) -> bool {
+    let lower = std.text.ascii_lower_str(url)
+    if is_excluded(lower) { return true }
+    for mark in TRACKER_MARKS { if lower.contains(mark) { return true } }
+    for mark in TRACKER_PATH_MARKS { if lower.contains(mark) { return true } }
+    false
+}
+
 priv fn is_excluded(domain: str) -> bool {
     for e in EXCLUDED_DOMAINS {
         if domain.contains(e) { return true }

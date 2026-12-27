@@ -72,7 +72,7 @@ priv fn print(text: str) -> u8 needs { std.sys.Stdio } {
 
 /// One URL from start to report. The deadline starts here, when the scan begins.
 priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
-    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.Random, std.sys.Process } {
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     let scanned_at = std.time.format_rfc3339(std.sys.Clock.wall())
     let deadline = std.sys.Clock.now() + (o.timeout_s * 1_000_000_000.0).to_u64()
     let .Some(jar) = jar_for(o, url) else { return .Error { url: url.clone(), message: "cannot make a cookie jar" } }
@@ -84,13 +84,21 @@ priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
     let blocked = sitescry.is_blocked(fetched.status, fetched.headers, fetched.tree, fetched.html)
     let side = if blocked { no_side_results() } else { side_phase(client, deadline, o, fetched.final_url, jar) }
     if !blocked && !side.rate_limited {
-        side.platform = platform_probes(client, deadline, o, sitescry.platform_plan(fetched.final_url.href(), fetched.headers, fetched.tree), jar)
+        let plan = sitescry.platform_plan(fetched.final_url.href(), fetched.headers, fetched.tree)
+        side.platform = platform_probes(client, deadline, o, plan, jar)
+        // A working platform API is the shortcut already; only hunt for a documented API
+        // when there is none. A 429 from the hunt stops side requests like any other.
+        if !platform_works(plan, side.platform) {
+            let (pages, limited) = openapi_probes(client, deadline, o, fetched.final_url.href(), jar)
+            side.openapi = pages
+            if limited { side.rate_limited = true }
+        }
     }
     let input = sitescry.ScanInput {
         url: url.clone(), final_url: fetched.final_url.href(), scanned_at, status: fetched.status
         headers: fetched.headers, cookies: fetched.cookies, html: fetched.html, tree: fetched.tree
         robots: side.robots, sitemap_candidates: side.candidates, sitemaps: side.pages, sitemap_declared_count: side.declared_count
-        sitemap_children: side.children, sitemap_child_parents: side.child_parents, platform_pages: side.platform
+        sitemap_children: side.children, sitemap_child_parents: side.child_parents, platform_pages: side.platform, openapi_pages: side.openapi
         side_rate_limited: side.rate_limited
         redirects: fetched.redirects, retry: fetched.retry, timing: .Some(sitescry.Timing { total_ms: fetched.elapsed_ms, first_byte_ms: fetched.first_byte_ms })
     }
@@ -98,7 +106,9 @@ priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
     if wants_browser(o.engine, report) {
         // Chrome starts where the redirects ended, so it sees the page the report is about.
         let target = if fetched.final_url.scheme == "https" { fetched.final_url.href() } else { url.clone() }
-        let pass = browser_pass(target, o.timeout_s, o.screenshot, o.helper)
+        let known: Vec<str> = [url.clone(), fetched.final_url.href()]
+        for hop in input.redirects { known.push(hop.url.clone()); known.push(hop.location.clone()) }
+        let pass = browser_pass(target, o.timeout_s, o.screenshot, o.helper, known)
         report = sitescry.with_browser_pass(report, pass.attempt, pass.calls)
         if pass.screenshot { report.screenshot = o.screenshot.clone() }
     }

@@ -1,0 +1,92 @@
+/// A documented API: an OpenAPI or Swagger spec at one of the addresses sites usually put it.
+/// The path list follows chetanty/machine_internet (Apache License 2.0), whose discovery probes
+/// the same conventional locations before it ever opens a browser.
+namespace sitescry
+
+/// Where a spec usually lives, likeliest first.
+pub const OPENAPI_PATHS: [str; 20] = [
+    "/openapi.json", "/openapi.yaml", "/swagger.json", "/swagger.yaml", "/api-docs"
+    "/api-docs.json", "/api-docs.yaml", "/v1/openapi.json", "/v2/openapi.json", "/v2/swagger.json"
+    "/v3/openapi.json", "/api/v3/openapi.json", "/api/openapi.json", "/api/swagger.json"
+    "/docs/openapi.json", "/spec.json", "/spec/openapi.json", "/.well-known/openapi.json"
+    "/openapi/v3/api-docs", "/v3/api-docs"
+]
+
+/// The most of a spec the CLI reads: enough for the version and the start of `paths`.
+pub const OPENAPI_PEEK_BYTES: u64 = 524_288
+
+@derive(std.Json)
+pub struct OpenApiInfo {
+    pub found: bool
+    /// The spec's address, when one answered.
+    pub url: Option<str> = .None
+    /// The spec's own version, such as "3.0.0" or "2.0"; null when it could not be read.
+    pub version: Option<str> = .None
+    /// How many conventional addresses were tried.
+    pub checked: u64 = 0
+}
+
+/// The addresses to try for a page, on its own origin.
+pub fn openapi_probe_urls(final_url: str) -> Vec<str> {
+    let origin = origin_text(final_url)
+    if origin.is_empty() { return [] }
+    ["$origin$path" for path in OPENAPI_PATHS]
+}
+
+/// The value of a JSON string field near the start of `body`, or "".
+priv fn json_string_field(body: str, name: str) -> str {
+    let needle = "\"$name\""
+    let at: Option<u64> = try body.find(needle)
+    let .Some(start) = at else { return "" }
+    let rest = body[start + needle.len()..]
+    let colon: Option<u64> = try rest.find(":")
+    let .Some(c) = colon else { return "" }
+    let after = rest[c + 1..].trim_start()
+    if !after.starts_with("\"") { return "" }
+    let tail = after[1..]
+    let end: Option<u64> = try tail.find("\"")
+    match end { .Some(e) => tail[..e].clone(), .None => "" }
+}
+
+/// Whether an answer is an OpenAPI or Swagger spec, and its version when it is.
+pub fn openapi_version(page: SidePage) -> Option<str> {
+    if page.status != 200 { return .None }
+    let body = page.text.trim_start()
+    if body.starts_with("{") {
+        // A JSON object that names its spec version and holds paths. A page's own JSON that
+        // merely mentions the words does not start with them.
+        for name in ["openapi", "swagger"] {
+            let version = json_string_field(body, name)
+            if !version.is_empty() && body.contains("\"paths\"") { return .Some(version) }
+        }
+        return .None
+    }
+    // YAML: `openapi: 3.0.0` or `swagger: "2.0"` on its own line, and a `paths:` line.
+    let version = ""
+    let has_paths = false
+    for line in body.lines() {
+        let t = line.trim()
+        for name in ["openapi:", "swagger:"] {
+            if t.starts_with(name) {
+                let raw = t[name.len()..].trim()
+                let v = if raw.len() >= 2 && (raw.starts_with("\"") && raw.ends_with("\"") || raw.starts_with("'") && raw.ends_with("'")) { raw[1..raw.len() - 1].clone() } else { raw.clone() }
+                if !v.is_empty() && v.len() <= 16 { version = v.clone() }
+            }
+        }
+        if t == "paths:" || t.starts_with("paths: ") { has_paths = true }
+    }
+    if !version.is_empty() && has_paths { .Some(version) } else { .None }
+}
+
+/// Whether an answer is a spec: what stops the probing.
+pub fn is_openapi_spec(page: SidePage) -> bool { openapi_version(page).is_some() }
+
+/// The first spec among the answers, in the order they were tried.
+pub fn openapi_info(pages: Vec<SidePage>) -> OpenApiInfo {
+    for page in pages {
+        if openapi_version(page) is .Some(version) {
+            return OpenApiInfo { found: true, url: .Some(page.url.clone()), version: .Some(version), checked: pages.len() }
+        }
+    }
+    OpenApiInfo { found: false, checked: pages.len() }
+}

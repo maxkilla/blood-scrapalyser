@@ -5,8 +5,12 @@ priv const LOADED: str = "<html><body><h1>Shop</h1><p>Lots of products and text 
 
 priv fn passed_browser() -> EngineAttempt { browser_attempt(200, [], html.parse_html(LOADED), LOADED, true) }
 
-priv fn call(url: str, status: u16, kind: str) -> ObservedCall {
-    ObservedCall { method: "GET", url: url.clone(), status, content_type: kind.clone(), first_party: false }
+priv fn call(url: str, status: u16, kind: str) -> RawCall {
+    RawCall { method: "GET", url: url.clone(), status, content_type: kind.clone() }
+}
+
+priv fn call_with(url: str, headers: Vec<(str, str)>) -> RawCall {
+    RawCall { method: "POST", url: url.clone(), status: 200, content_type: "application/json", headers: headers.clone() }
 }
 
 test "every scan records the plain fetch's try" {
@@ -57,22 +61,74 @@ test "chrome that did not run changes nothing but says why" {
 
 test "a rendered page names the json calls it made" {
     let shell = "<div id=\"root\"></div><script src=\"/app.js\"></script>"
-    let calls = observed_calls("https://www.shop.test/", [
+    let calls = observed_calls("https://www.shop.test/", ["https://www.shop.test/"], [
         call("https://api.shop.test/v1/items?page=1", 200, "application/json")
         call("https://api.shop.test/v1/items?page=2", 200, "application/json")
         call("https://www.google-analytics.com/g/collect?v=2", 204, "")
         call("https://www.shop.test/cart.js", 200, "application/javascript")
     ])
-    assert calls.len() == 3 && calls[0].first_party && calls[1].url == "https://www.shop.test/cart.js" && !calls[2].first_party
+    assert calls.len() == 3 && calls[0].first_party && calls[0].kind == CALL_SAME_SITE && calls[1].url == "https://www.shop.test/cart.js" && !calls[2].first_party && calls[2].kind == CALL_TRACKER
     let r = with_browser_pass(scan(input_for(200, [], shell)), passed_browser(), calls)
     let .Some(v) = r.verdict else { fail std.NotFound {} }
     assert v.strategy == STRATEGY_JS && v.reasons[0] == "Chrome rendered the page (200)"
     assert v.reasons[v.reasons.len() - 1] == "in Chrome the page called 1 endpoint of its own that answered JSON (GET /v1/items): calling those directly may skip the browser"
-    assert render_text(r).contains("Observed API: GET /v1/items (200, application/json), GET /cart.js (200, application/javascript); 1 call to other sites")
+    assert render_text(r).contains("Observed API: GET /v1/items (200, application/json), GET /cart.js (200, application/javascript); 1 tracker call")
     assert render_text(r).contains("Engines: static 200 (passed), browser 200 (passed)")
 }
 
 test "observed calls are capped" {
-    let many: Vec<ObservedCall> = [call("https://www.shop.test/api/$i", 200, "application/json") for i in 0..100]
-    assert observed_calls("https://www.shop.test/", many).len() == MOST_OBSERVED_CALLS
+    let many: Vec<RawCall> = [call("https://www.shop.test/api/$i", 200, "application/json") for i in 0..100]
+    assert observed_calls("https://www.shop.test/", [], many).len() == MOST_OBSERVED_CALLS
+}
+
+test "a hosted search backend counts as the page's own data, trackers last" {
+    let calls = observed_calls("https://www.ycombinator.com/companies", ["https://www.ycombinator.com/companies"], [
+        call("https://www.google-analytics.com/g/collect", 204, "")
+        call("https://example.com/widgets.json", 200, "application/json")
+        call_with("https://xyz-dsn.algolia.net/1/indexes/companies/query", [("x-algolia-api-key", "public-key"), ("x-algolia-application-id", "XYZ"), ("x-algolia-agent", "Algolia for JavaScript")])
+        call("https://www.ycombinator.com/api/companies", 200, "application/json")
+    ])
+    assert calls.len() == 4
+    assert calls[0].kind == CALL_SAME_SITE && calls[1].kind == CALL_DATA_BACKEND && calls[1].first_party
+    assert calls[2].kind == CALL_THIRD_PARTY && calls[3].kind == CALL_TRACKER
+    assert is_json_api(calls[1])
+    assert calls[1].replay_headers == ["x-algolia-api-key", "x-algolia-application-id", "x-algolia-agent"]
+}
+
+test "brand matching follows the redirect chain" {
+    let calls = observed_calls("https://luma.com/event", ["https://lu.ma/event", "https://luma.com/event"], [
+        call("https://api.lu.ma/v1/event", 200, "application/json")
+        call("https://api.other.test/v1/event", 200, "application/json")
+    ])
+    assert calls[0].kind == CALL_SAME_SITE && calls[1].kind == CALL_THIRD_PARTY
+}
+
+test "only constant public keys are named for replay, never sessions" {
+    let calls = observed_calls("https://www.shop.test/", ["https://www.shop.test/"], [
+        call_with("https://api.shop.test/search?api_key=public&session=one", [("x-api-key", "public"), ("authorization", "Bearer one"), ("x-request-id", "one")])
+        call_with("https://api.shop.test/items?api_key=public&session=two", [("x-api-key", "public"), ("authorization", "Bearer two"), ("x-request-id", "two")])
+    ])
+    assert calls.len() == 2
+    assert calls[0].replay_headers == ["x-api-key"]
+    assert calls[0].replay_query == ["api_key"]
+    // A key that varies between calls is not a public key.
+    let varying = observed_calls("https://www.shop.test/", [], [
+        call_with("https://api.shop.test/a", [("x-api-key", "one")])
+        call_with("https://api.shop.test/b", [("x-api-key", "two")])
+    ])
+    assert varying[0].replay_headers.is_empty()
+}
+
+test "the verdict names the backend host and the public keys" {
+    let shell = "<div id=\"root\"></div><script src=\"/app.js\"></script>"
+    let calls = observed_calls("https://www.ycombinator.com/companies", [], [
+        call_with("https://xyz-dsn.algolia.net/1/indexes/companies/query", [("x-algolia-api-key", "public-key")])
+    ])
+    let r = with_browser_pass(scan(input_for(200, [], shell)), passed_browser(), calls)
+    let .Some(v) = r.verdict else { fail std.NotFound {} }
+    let last = v.reasons[v.reasons.len() - 1]
+    assert last.contains("POST xyz-dsn.algolia.net/1/indexes/companies/query")
+    assert last.contains("public keys the page itself sends (x-algolia-api-key)")
+    assert !last.contains("public-key")
+    assert render_text(r).contains("hosted backend xyz-dsn.algolia.net")
 }

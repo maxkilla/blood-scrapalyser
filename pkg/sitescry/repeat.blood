@@ -78,6 +78,7 @@ pub fn page_outcome(input: ScanInput) -> RunOutcome {
     page.sitemap_children = []
     page.sitemap_child_parents = []
     page.platform_pages = []
+    page.openapi_pages = []
     page.side_rate_limited = false
     run_outcome(scan(page))
 }
