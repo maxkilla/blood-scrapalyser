@@ -30,6 +30,8 @@ PAGES = {
         b'<html><head><title>Candles</title><script src="https://cdn.shopify.com/s/files/1/theme.js"></script></head>'
         b'<body><p>Hand-poured candles.</p></body></html>'),
   "/products.json?limit=1": (200, {"Content-Type": "application/json; charset=utf-8"}, b'{"products":[{"id":1,"title":"Fig candle"}]}'),
+  "/bounce": (200, {"Content-Type": "text/html"}, b'<html><head><meta http-equiv="refresh" content="0; url=/cdn"></head><body>Moved.</body></html>'),
+  "/jsbounce": (200, {"Content-Type": "text/html"}, b'<html><body><p>One moment...</p><script>window.location.href = "/shop";</script></body></html>'),
   "/blocked": (403, {"Content-Type": "text/html", "cf-ray": "8abc-SJC", "Server": "cloudflare"}, b"<title>Attention Required!</title>error code: 1020"),
 }
 class H(http.server.BaseHTTPRequestHandler):

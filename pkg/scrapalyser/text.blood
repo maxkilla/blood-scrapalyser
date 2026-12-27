@@ -31,7 +31,7 @@ pub fn render_text(r: Report) -> str {
     let lines: Vec<str> = []
     lines.push("URL: ${r.url}")
     if !r.final_url.is_empty() {
-        let hops: Vec<str> = ["${h.status} ${h.url}" for h in r.redirects]
+        let hops: Vec<str> = ["${h.status} ${h.url}${if h.via is .Some("meta_refresh") { " (meta refresh)" } else { "" }}" for h in r.redirects]
         let chain = if hops.is_empty() { "no redirects" } else { "${hops.len()} redirect${if hops.len() == 1 { "" } else { "s" }}: ${std.text.join(hops, ", ")}" }
         lines.push("Final URL: ${r.final_url} ($chain)")
     }
@@ -62,6 +62,10 @@ pub fn render_text(r: Report) -> str {
             let parts: Vec<str> = [if e.works { "${e.label} works (${path_only(e.url)})" } else { "${e.label} ${e.problem ?? "did not work"}" } for e in p.endpoints]
             for n in p.notes { parts.push(n.clone()) }
             lines.push("Platform API: ${std.text.join(parts, "; ")}")
+        }
+        if r.client_redirect is .Some(c) {
+            let how = if c.kind == "meta_refresh" { "meta refresh${match c.delay_s { .Some(d) => " after ${show_delay(d)} s", .None => "" }}" } else { "JavaScript" }
+            lines.push("Client redirect: $how to ${or_none(c.target)}")
         }
         lines.push("JS required: ${match r.js_required { .Some(b) => yes_no(b), .None => "unknown" }}")
         let endpoints: Vec<str> = match r.api { .Some(a) => a.endpoints.clone(), .None => [] }

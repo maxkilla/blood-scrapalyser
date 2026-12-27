@@ -1,0 +1,45 @@
+namespace scrapalyser
+
+priv fn refresh_of(page: str) -> Option<MetaRefresh> { meta_refresh(html.parse_html(page), "https://shop.test/old/page") }
+priv fn bounce_of(page: str) -> Option<ClientRedirect> { detect_client_redirect(html.parse_html(page), "https://shop.test/old/page") }
+
+test "meta refresh content in its common spellings" {
+    let .Some(a) = refresh_of("<meta http-equiv=\"refresh\" content=\"0; url=https://shop.test/new\">") else { fail std.NotFound {} }
+    assert a.delay_s == 0.0 && a.target == "https://shop.test/new"
+    let .Some(b) = refresh_of("<meta http-equiv=\"Refresh\" content=\"3;URL='/home'\">") else { fail std.NotFound {} }
+    assert b.delay_s == 3.0 && b.target == "https://shop.test/home"
+    let .Some(c) = refresh_of("<meta http-equiv=refresh content=\"10, next.html\">") else { fail std.NotFound {} }
+    assert c.target == "https://shop.test/old/next.html"
+    // A reload of the same page, a bare delay and a script address are not redirects.
+    assert refresh_of("<meta http-equiv=\"refresh\" content=\"30\">") is .None
+    assert refresh_of("<meta http-equiv=\"refresh\" content=\"5; url=https://shop.test/old/page\">") is .None
+    assert refresh_of("<meta http-equiv=\"refresh\" content=\"0; url=javascript:alert(1)\">") is .None
+}
+
+test "a javascript bounce on a thin page" {
+    let .Some(j) = bounce_of("<html><body><p>Redirecting...</p><script>window.location.href = '/en/home';</script></body></html>") else { fail std.NotFound {} }
+    assert j.kind == "javascript" && j.target is .Some("https://shop.test/en/home")
+    let .Some(r) = bounce_of("<script>location.replace(\"https://other.test/x\")</script>") else { fail std.NotFound {} }
+    assert r.target is .Some("https://other.test/x")
+    // A computed address is still a bounce, without a target.
+    let .Some(c) = bounce_of("<script>location.href = base + '/home'</script>") else { fail std.NotFound {} }
+    assert c.kind == "javascript"
+    // On a page full of text, a location assignment is a link's handler, not a bounce.
+    assert bounce_of("<p>${std.text.repeat("Real article text. ", 120)}</p><script>function go(){ location.href = '/next' }</script>") is .None
+    assert bounce_of("<p>plain page</p>") is .None
+}
+
+test "the verdict names the bounce first" {
+    let page = "<p>One moment...</p><script>window.location = '/en/'</script>"
+    let r = scan(input_for(200, [], page))
+    let .Some(v) = r.verdict else { fail std.NotFound {} }
+    assert v.strategy == STRATEGY_STATIC
+    assert v.reasons[0] == "this page is a bounce: it sends the browser to https://shop.test/en/ by JavaScript, so fetch that address instead"
+    assert render_text(r).contains("\nClient redirect: JavaScript to https://shop.test/en/\n")
+    let slow = scan(input_for(200, [], "<meta http-equiv=\"refresh\" content=\"30; url=/later\"><p>Wait</p>"))
+    let .Some(sv) = slow.verdict else { fail std.NotFound {} }
+    assert sv.reasons[0] == "this page is a bounce: it sends the browser to https://shop.test/later by a meta refresh after 30.0 s, so fetch that address instead"
+    let unknown = scan(input_for(200, [], "<script>location.href = pick() + '/x'</script>"))
+    let .Some(uv) = unknown.verdict else { fail std.NotFound {} }
+    assert uv.strategy == STRATEGY_JS
+}

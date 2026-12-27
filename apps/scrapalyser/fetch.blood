@@ -254,11 +254,24 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
                     let headers = collect_headers(answer.headers)
                     let content_type = answer.headers.get("content-type")
                     let text = encoding.decode_response(body, content_type)
-                    let cookies = cookie_pairs(jar)
-                    return Fetched {
-                        url: url_text.clone(), final_url: url.clone(), status: answer.status
-                        headers, cookies, tree: html.parse_html(text), html: text, body, content_type
-                        redirects: hops, elapsed_ms: ms_between(started, std.sys.Clock.now()), first_byte_ms: ms_between(sent_at, answered_at)
+                    let tree = html.parse_html(text)
+                    // A quick meta refresh is followed like a redirect, as a browser would.
+                    let refresh: Option<scrapalyser.MetaRefresh> = if answer.status == 200 { scrapalyser.meta_refresh(tree, url.href()) } else { .None }
+                    if refresh is .Some(r) && r.delay_s <= scrapalyser.META_REFRESH_FOLLOW_S && count < MAX_REDIRECTS {
+                        let parsed = try std.url.parse(r.target)
+                        if parsed is .Ok(target) {
+                            count += 1
+                            hops.push(scrapalyser.Redirect { url: url.href(), status: answer.status, location: r.target.clone(), via: .Some("meta_refresh") })
+                            next = .Some(target.clone())
+                        }
+                    }
+                    if next.is_none() {
+                        let cookies = cookie_pairs(jar)
+                        return Fetched {
+                            url: url_text.clone(), final_url: url.clone(), status: answer.status
+                            headers, cookies, tree, html: text, body, content_type
+                            redirects: hops, elapsed_ms: ms_between(started, std.sys.Clock.now()), first_byte_ms: ms_between(sent_at, answered_at)
+                        }
                     }
                 }
             }

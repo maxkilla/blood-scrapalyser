@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-
-
 ### Scanning
 - Platform APIs: on Shopify, WordPress, WooCommerce, Ghost, Drupal and Squarespace, the public
   JSON API is tried, and when it answers the verdict is `platform_api` ("use the platform API"),
@@ -20,12 +18,16 @@
   block and JavaScript challenge, Wordfence's block and rate limit.
 - Block page fixtures in `apps/scrapalyser/testdata/blockpages`, checked by the integration
   test, with a script to capture real ones.
-
 - Sitemap depth: how many URLs the first sitemap holds (an index's first child for an index, with
   the number of sitemaps it lists), its newest `<lastmod>`, and whether that is over a year old.
   Sitemaps are read up to 8 MiB (16 MiB decompressed) to count; past that the count is
   "at least". New text line `Sitemap contents:`; JSON `sitemap.url_count`,
   `url_count_complete`, `sitemap_count`, `newest_lastmod`, `stale`.
+- A meta refresh of 5 seconds or less is followed like a redirect (`via: "meta_refresh"` on the
+  hop). A slower one, or a script that sets the location on a page with little text, is reported
+  as `client_redirect` and leads the verdict: "this page is a bounce: it sends the browser to ...,
+  so fetch that address instead". A bounce to an address only its script works out needs JS
+  rendering.
 
 ### fetch --browser
 - The Chrome helper is built into the binary and run with `python3 -c`: the binary alone is

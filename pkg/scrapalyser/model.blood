@@ -93,7 +93,13 @@ pub struct SitemapInfo {
 
 /// One redirect: the URL that answered, its status, and where it sent the client.
 @derive(std.Json)
-pub struct Redirect { pub url: str, pub status: u16, pub location: str }
+pub struct Redirect {
+    pub url: str
+    pub status: u16
+    pub location: str
+    /// "meta_refresh" for a page that sent the browser on with a meta refresh; null for HTTP.
+    pub via: Option<str> = .None
+}
 
 /// How long the page took. Never set by the detectors, only by the CLI that timed the requests.
 @derive(std.Json, Copy)
@@ -123,6 +129,9 @@ pub struct Report {
     pub technology: Option<str>
     /// The platform's public API, when the technology has one, and whether it answered.
     pub platform_api: Option<PlatformApiInfo> = .None
+
+    /// The page sends the browser elsewhere itself: a slow meta refresh, or a JavaScript bounce.
+    pub client_redirect: Option<ClientRedirect> = .None
     pub js_required: Option<bool>
     pub api: Option<ApiInfo>
     pub embedded_data: Option<EmbeddedDataInfo>

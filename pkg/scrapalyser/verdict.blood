@@ -77,6 +77,16 @@ pub fn decide(r: Report) -> Verdict {
             for n in p.notes { reasons.push(n.clone()) }
         }
     }
+    if r.client_redirect is .Some(c) {
+        let to = match c.target { .Some(t) => t.clone(), .None => "an address its script works out" }
+        let how = if c.kind == "meta_refresh" { "a meta refresh${match c.delay_s { .Some(d) => " after ${show_delay(d)} s", .None => "" }}" } else { "JavaScript" }
+        let lead = "this page is a bounce: it sends the browser to $to by $how${if c.target.is_some() { ", so fetch that address instead" } else { "" }}"
+        let first: Vec<str> = [lead]
+        for x in reasons { first.push(x.clone()) }
+        reasons = first
+        // Without a written target, only a browser finds where it goes.
+        if c.target.is_none() && strategy == STRATEGY_STATIC { strategy = STRATEGY_JS }
+    }
     if r.antibot.name is .Some(name) {
         if STRICT_ANTIBOTS.any({ s => s == name }) {
             if strategy != STRATEGY_API { strategy = STRATEGY_RESIDENTIAL }
