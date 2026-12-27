@@ -29,6 +29,13 @@ echo "$out" | grep -qx "Blocked: yes (firewall_rule, code 1020, cf-ray 8abc-SJC)
 echo "$out" | grep -qx "Sitemap: blocked by antibot" || fail "blocked sitemap"
 echo "$out" | grep -qx "Antibot: Cloudflare (all: Cloudflare)" || fail "block blamed on the cdn"
 
+# A meta refresh is followed like a redirect; a JavaScript bounce is named in the verdict.
+out=$("$bin" "$base/bounce" --allow-private-network)
+echo "$out" | grep -qx "Final URL: $base/cdn (1 redirect: 200 $base/bounce (meta refresh))" || fail "meta refresh followed: $out"
+out=$("$bin" "$base/jsbounce" --allow-private-network)
+echo "$out" | grep -qx "Client redirect: JavaScript to $base/shop" || fail "javascript bounce line: $out"
+echo "$out" | grep -q "^Strategy: static fetch OK (this page is a bounce: it sends the browser to $base/shop by JavaScript" || fail "javascript bounce verdict: $out"
+
 # --fail-if-blocked: status 3 on a blocked page, 0 when every page can be scraped.
 set +e
 "$bin" "$base/" "$base/blocked" --allow-private-network --fail-if-blocked >/dev/null; code=$?

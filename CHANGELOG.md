@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Scanning
+- A meta refresh of 5 seconds or less is followed like a redirect (`via: "meta_refresh"` on the
+  hop). A slower one, or a script that sets the location on a page with little text, is reported
+  as `client_redirect` and leads the verdict: "this page is a bounce: it sends the browser to ...,
+  so fetch that address instead". A bounce to an address only its script works out needs JS
+  rendering.
+
 ## v0.1.0
 
 The first release of the Blood port of scrapalyser.

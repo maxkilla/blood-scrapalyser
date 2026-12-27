@@ -25,6 +25,8 @@ PAGES = {
   "/blockedsearch": (200, {"Content-Type": "text/html"}, b'<form action="/blocked"><input type="search" name="q"></form>'),
   "/cdn": (200, {"Content-Type": "text/html", "cf-ray": "8f1e-SJC", "Server": "cloudflare", "cf-cache-status": "HIT"},
         b"<html><head><title>Example Domain</title></head><body><h1>Example Domain</h1><p>For use in examples.</p></body></html>"),
+  "/bounce": (200, {"Content-Type": "text/html"}, b'<html><head><meta http-equiv="refresh" content="0; url=/cdn"></head><body>Moved.</body></html>'),
+  "/jsbounce": (200, {"Content-Type": "text/html"}, b'<html><body><p>One moment...</p><script>window.location.href = "/shop";</script></body></html>'),
   "/blocked": (403, {"Content-Type": "text/html", "cf-ray": "8abc-SJC", "Server": "cloudflare"}, b"<title>Attention Required!</title>error code: 1020"),
 }
 class H(http.server.BaseHTTPRequestHandler):
