@@ -126,6 +126,7 @@ pub fn render_text(r: Report) -> str {
     }
     lines.push("Login wall: $login")
     lines.push("Proxy: ${or_none(r.proxy)}")
+    if r.repeat is .Some(rp) { lines.push("Repeat: ${repeat_line(rp)}") }
     if r.search is .Some(s) { push_search_lines(mut lines, s) }
     std.text.join(lines, "\n")
 }

@@ -153,6 +153,8 @@ pub struct Report {
     pub verdict: Option<Verdict> = .None
     /// Only when the CLI was asked to search the site.
     pub search: Option<SearchInfo> = .None
+    /// Only with --repeat: what the scans of the page had in common.
+    pub repeat: Option<RepeatInfo> = .None
 }
 
 /// One robots.txt or sitemap response. `status` is 0 for a fetch that failed.

@@ -92,6 +92,14 @@ priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
         redirects: fetched.redirects, retry: fetched.retry, timing: .Some(scrapalyser.Timing { total_ms: fetched.elapsed_ms, first_byte_ms: fetched.first_byte_ms })
     }
     let report = scrapalyser.scan(input)
+    if o.repeat > 1 {
+        let runs: Vec<scrapalyser.RunOutcome> = [scrapalyser.page_outcome(input)]
+        for _ in 1..o.repeat {
+            std.sys.Clock.sleep(std.time.Duration { ns: REPEAT_PAUSE_NS })
+            runs.push(repeat_run(client, o, url))
+        }
+        report = scrapalyser.with_repeats(report, scrapalyser.repeat_info(runs))
+    }
     if o.proxy is .Some(p) { report.proxy = .Some(proxy_server(p)) }
     if o.search is .Some(query) {
         report.search = .Some(if side.rate_limited {
@@ -101,6 +109,23 @@ priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
         })
     }
     .Report(report)
+}
+
+/// The pause before each repeated scan of a page.
+priv const REPEAT_PAUSE_NS: i64 = 1_000_000_000
+
+/// One more scan of the page for --repeat: a fresh cookie jar and time limit, the page only.
+priv fn repeat_run(client: wire.Client, o: Options, url: str) -> scrapalyser.RunOutcome
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.Random } {
+    let deadline = std.sys.Clock.now() + (o.timeout_s * 1_000_000_000.0).to_u64()
+    let .Some(jar) = jar_for(o, url) else { return scrapalyser.failed_run() }
+    let got = try fetch_page(client, deadline, o, url, mut jar)
+    let .Ok(fetched) = got else { return scrapalyser.failed_run() }
+    scrapalyser.page_outcome(scrapalyser.ScanInput {
+        url: url.clone(), final_url: fetched.final_url.href(), scanned_at: "", status: fetched.status
+        headers: fetched.headers, cookies: fetched.cookies, html: fetched.html, tree: fetched.tree
+        robots: .None, sitemap_candidates: [], sitemaps: [], sitemap_declared_count: 0
+    })
 }
 
 priv fn run(o: Options) -> u8

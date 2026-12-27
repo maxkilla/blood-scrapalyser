@@ -44,6 +44,9 @@ Options:
   --ndjson                  print each report as one line of JSON as soon as its URL is
                             done, in the order they finish
   --respect-robots          with --search, skip a search page that robots.txt disallows
+  --repeat N                scan each page N times (at most 20), a second apart, and report
+                            whether the answer holds: "blocked 2/3, verdict unstable" means the
+                            site judges each request on its own. The repeats fetch the page only
   --version                 print the version
   --help                    print this help
 
@@ -112,6 +115,8 @@ pub struct Options {
     pub ndjson: bool = false
     /// fetch and --search ask for no page that robots.txt disallows.
     pub respect_robots: bool = false
+    /// Scans of each page, for --repeat.
+    pub repeat: u64 = 1
 }
 
 /// The exit status for a blocked page under --fail-if-blocked.
@@ -131,7 +136,7 @@ priv fn usage(message: str) -> UsageError { UsageError { message: message.clone(
 /// Options that take a value.
 priv fn takes_value(flag: str) -> bool {
     flag == "--proxy" || flag == "--timeout" || flag == "--workers" || flag == "--cookie" || flag == "--cookies" || flag == "--save" || flag == "--save-dir" || flag == "--user-agent" || flag == "--search"
-        || flag == "--urls-from" || flag == "--dump" || flag == "--select" || flag == "--require" || flag == "--output"
+        || flag == "--urls-from" || flag == "--repeat" || flag == "--dump" || flag == "--select" || flag == "--require" || flag == "--output"
 }
 
 /// Options that only fetch and parse take, and those that only a scan takes.
@@ -139,7 +144,7 @@ priv fn page_only(flag: str) -> bool {
     flag == "--dump" || flag == "--markdown" || flag == "--accessibility" || flag == "--browser" || flag == "--show-browser" || flag == "--select" || flag == "--require" || flag == "--output"
 }
 priv fn scan_only(flag: str) -> bool {
-    flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers" || flag == "--fail-if-blocked" || flag == "--urls-from" || flag == "--ndjson"
+    flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers" || flag == "--fail-if-blocked" || flag == "--urls-from" || flag == "--ndjson" || flag == "--repeat"
 }
 
 /// The options the MCP server takes: those that shape every request.
@@ -234,6 +239,11 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                     let t = std.num.parse_f64(v.trim()) catch { std.Malformed { .. } => fail usage("--timeout must be a number of seconds") }
                     if !(t > 0.0) || t > 86_400.0 { fail usage("--timeout must be more than 0 and at most 86400") }
                     o.timeout_s = t
+                }
+                "--repeat" => {
+                    let n = std.num.parse_u64(v.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => fail usage("--repeat must be a whole number") }
+                    if n < 1 || n > 20 { fail usage("--repeat must be between 1 and 20") }
+                    o.repeat = n
                 }
                 "--workers" => {
                     let n = std.num.parse_u64(v.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => fail usage("--workers must be a whole number") }

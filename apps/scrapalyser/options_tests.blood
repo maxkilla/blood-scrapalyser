@@ -193,3 +193,12 @@ test "a refused proxy login is said plainly" {
     assert hide_password("shop.test: the proxy wants a user name and a password it accepts", .Some("proxy.test:1")) == "shop.test: the proxy wants a user name and password (407): give them in the proxy setting"
     assert hide_password("shop.test: the SOCKS proxy did not accept the login", .Some("socks5://u:p@proxy.test:1")) == "shop.test: the SOCKS proxy refused the credentials: check its user name and password"
 }
+
+test "repeat" {
+    assert run_of(["https://a.test"])?.repeat == 1
+    assert run_of(["https://a.test", "--repeat", "3"])?.repeat == 3
+    assert refused(["https://a.test", "--repeat", "0"])
+    assert refused(["https://a.test", "--repeat", "21"])
+    assert refused(["https://a.test", "--repeat", "two"])
+    assert refused(["fetch", "https://a.test", "--repeat", "2"])
+}

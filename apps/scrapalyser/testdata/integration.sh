@@ -264,6 +264,13 @@ if ! python3 -c "import playwright" 2>/dev/null; then
     [ $code -eq 1 ] && echo "$err" | grep -Eq "Install Playwright|Chrome needs a public HTTPS" || fail "built-in browser helper did not run: $err"
 fi
 
+# --repeat: the page is asked for again, and a site that refuses every second visit is unstable.
+out=$("$bin" "$base/flaky" --allow-private-network --repeat 3)
+echo "$out" | grep -qx "Repeat: 3 scans, blocked 1/3, verdict unstable (static_fetch, residential_ip, static_fetch)" || fail "repeat line: $out"
+echo "$out" | grep -q "^Strategy: needs residential IP (blocked in 1 of 3 scans: the site judges requests one by one" || fail "repeat verdict: $out"
+out=$("$bin" "$base/cdn" --allow-private-network --repeat 2 --json)
+echo "$out" | grep -q '"stable": true' || fail "repeat stable in JSON: $out"
+
 # The accessibility tree, through fetch and parse.
 out=$("$bin" fetch "$base/shop" --allow-private-network --accessibility)
 printf '%s\n' "$out" | grep -q '^  - banner$' || fail "accessibility banner: $out"
