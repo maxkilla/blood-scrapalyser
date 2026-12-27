@@ -1,0 +1,24 @@
+namespace sitescryapp
+
+test "same_proxy_host matches the proxy's own host" {
+    assert same_proxy_host("127.0.0.1", "127.0.0.1")
+    assert same_proxy_host("Proxy.Test", "proxy.test")
+    assert same_proxy_host("[::1]", "::1")
+    assert same_proxy_host("::1", "[::1]")
+    assert same_proxy_host("[2001:DB8::1]", "2001:db8::1")
+    assert same_proxy_host("proxy.test.", "proxy.test")
+    assert same_proxy_host("proxy.test", "proxy.test.")
+    assert !same_proxy_host("example.com", "proxy.test")
+    assert !same_proxy_host("127.0.0.1", "127.0.0.2")
+    assert !same_proxy_host("localtest.me", "127.0.0.1")
+}
+
+test "proxy_resolves_remotely names the schemes that resolve at the proxy" {
+    assert proxy_resolves_remotely("http")
+    assert proxy_resolves_remotely("https")
+    assert proxy_resolves_remotely("socks4a")
+    assert proxy_resolves_remotely("socks5h")
+    assert proxy_resolves_remotely("HTTPS")
+    assert !proxy_resolves_remotely("socks4")
+    assert !proxy_resolves_remotely("socks5")
+}

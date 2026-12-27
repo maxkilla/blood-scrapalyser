@@ -1,20 +1,40 @@
-# scrapalyser
+# sitescry
 
-Can I scrape this page, and how? scrapalyser fetches a page the way a browser would (no
-JavaScript), looks at what came back, and answers in one line, with the facts behind it:
-blocking, antibot protection and CDN, technology, JavaScript, API endpoints, embedded data,
-robots.txt, sitemaps, rate limits, login walls, redirects and timing. One native binary, written
-in [Blood](https://github.com/anomalyco/blood), with an MCP server mode for agents.
+**Can I scrape this page, and how?** Ask before you spend a browser, a proxy or an afternoon on a
+site. sitescry fetches the page the way a browser would, reads what came back, and answers with
+one strategy and the facts behind it. When you let it, it tries the page in Chrome too and says
+what happened there, so the verdict rests on evidence rather than on what the page looked like.
 
-## What it tells you
-
-A Next.js page whose data ships in the HTML, so a plain fetch is enough:
+One native binary, written in [Blood](https://github.com/anomalyco/blood), for the command line,
+pipelines and agents (it is also an MCP server). It began as a port of the Python
+[scrapalyser](https://github.com/codesme34/scrapalyser).
 
 ```text
-$ scrapalyser https://shop.example/old
+$ sitescry https://shop.example/store
+Strategy: use the platform API (use Shopify products.json at /products.json: it answers with JSON, no scraping needed)
+```
+
+## The verdict
+
+Every report ends in one of five strategies, with its reasons, most important first:
+
+| Strategy | Text report | What it means |
+|---|---|---|
+| `platform_api` | use the platform API | The site's platform answers a public JSON API (Shopify, WordPress, WooCommerce, Ghost, Drupal, Squarespace). No scraping needed |
+| `static_fetch` | static fetch OK | A plain HTTP request gets the data, in the HTML or in embedded JSON |
+| `js_rendering` | needs JS rendering | The page needs a real browser: it is drawn by JavaScript with no data in the HTML, or a JavaScript challenge stands in front of it |
+| `residential_ip` | needs residential IP | This IP is refused, or will be at volume: a firewall rule, an IP ban, a strict antibot, a page blocked some of the time |
+| `blocked` | blocked, don't bother | A captcha that a person has to solve |
+
+## What a scan looks like
+
+A Next.js page whose data ships in the HTML:
+
+```text
+$ sitescry https://shop.example/old
 URL: https://shop.example/old
 Final URL: https://shop.example/ (1 redirect: 301 https://shop.example/old)
-Response time: 3 ms (first byte 0 ms)
+Response time: 7 ms (first byte 0 ms)
 Status: 200
 Strategy: static fetch OK (the page is drawn by JavaScript, but its data is embedded (JSON-LD (schema.org), Next.js (__NEXT_DATA__)); the site sends rate limit headers (limit 60))
 Blocked: no
@@ -26,6 +46,7 @@ API endpoints: https://api.shop.test/v1/items
 Embedded data: JSON-LD (schema.org) in script[type="application/ld+json"] (<1 KB; Product), Next.js (__NEXT_DATA__) in script#__NEXT_DATA__ (<1 KB)
 robots.txt: allowed for / (crawl-delay: 2.0)
 Sitemap: https://shop.example/sitemap-products.xml (1 valid, 2 declared in robots)
+Sitemap contents: 2 URLs; newest lastmod 2026-12-20
 Rate limit: detected (limit: 60, remaining: none, reset: none, retry-after: none, policy: none)
 Login wall: none (login available: true)
 Proxy: none
@@ -34,235 +55,120 @@ Proxy: none
 A page that a Cloudflare firewall rule refuses:
 
 ```text
-$ scrapalyser https://shop.example/blocked
-URL: https://shop.example/blocked
-Final URL: https://shop.example/blocked (no redirects)
-Response time: 1 ms (first byte 1 ms)
+$ sitescry https://shop.example/blocked
 Status: 403
 Strategy: needs residential IP (a firewall rule refuses this request by Cloudflare: a residential IP may pass)
-Blocked: yes (firewall_rule, code 1020, cf-ray 8abc-SJC)
+Blocked: yes (firewall_rule, code 1020, cf-ray 8f6a1b2c3d4e5f61-LAX)
 Antibot: Cloudflare (all: Cloudflare)
 CDN: Cloudflare
 ...
 ```
 
-A site that is only behind Cloudflare's CDN, with nothing challenging the request, reads
-`Antibot: none` and `CDN: Cloudflare`. With `--json`, the same report is one object, and
-`verdict.strategy` is `platform_api`, `static_fetch`, `js_rendering`, `residential_ip` or
-`blocked`:
+These come from the local test site in `apps/sitescry/testdata`, with its address replaced by
+`shop.example`. `--json` prints the same report as one object (see [JSON output](#json-output)).
 
-```json
-{
-  "schema_version": 1,
-  "url": "https://example.test/",
-  "status": 200,
-  "blocked": false,
-  "antibot": { "detected": false, "name": null, "all": [] },
-  "cdn": ["Cloudflare"],
-  "verdict": { "strategy": "static_fetch", "reasons": ["plain HTML with no protection in the way"] }
-}
-```
+## What it checks
 
-For a long list, `--urls-from sites.txt --ndjson --workers 16` streams one report a line as each
-site finishes, instead of waiting for the slowest:
+- **Blocking**: captchas, JavaScript challenges, firewall rules, IP and country bans and rate
+  limits, with the vendor's code and ray ID when the block page gives them.
+- **Antibot and CDN, kept apart**: Cloudflare, Akamai, DataDome, HUMAN (PerimeterX), Imperva,
+  Kasada, Sucuri, Wordfence and others. A site only behind a CDN reads `Antibot: none`. Antibots
+  that check every client move the verdict to `residential_ip` even when the first page passed.
+- **Technology**: Next.js, Nuxt, Shopify, WordPress, WooCommerce, Ghost, Drupal, Squarespace,
+  Webflow and more.
+- **Platform APIs**: one small request each (`limit=1` where the API takes it), and the verdict
+  names the one that answered:
 
-```bash
-scrapalyser --urls-from sites.txt --ndjson | jq -r 'select(.verdict.strategy == "platform_api") | .url'
-```
+  | Platform | Tried |
+  |---|---|
+  | Shopify | `/products.json`, `/collections.json` |
+  | WordPress | `/wp-json/wp/v2/posts`, at the API root the page links to |
+  | WooCommerce | the Store API `/wp-json/wc/store/v1/products`, then the WordPress REST API |
+  | Ghost | `/ghost/api/content/posts/` with the Content API key the theme puts on the page |
+  | Drupal | `/jsonapi` |
+  | Squarespace | the page with `?format=json` |
 
-`schema_version` goes up when a field is renamed or removed or changes meaning; a new field leaves
-it as it is. An error is `{"schema_version": 1, "url": ..., "error": ...}`.
+- **JavaScript**: whether the page is a shell drawn by scripts.
+- **Embedded data**: JSON-LD, `__NEXT_DATA__`, Nuxt, Redux, Apollo, Remix and other state, each
+  with the selector, size and schema types an extractor needs.
+- **API endpoints** written in the page's scripts.
+- **Bounce pages**: a meta refresh of 5 seconds or less is followed like a redirect; a slower one,
+  or a script that sends the browser on, leads the verdict with where it goes.
+- **robots.txt**: whether the scanned path is allowed, and the rule that decided it.
+- **Sitemaps**: which exist, how many URLs the first holds, its newest `<lastmod>`, and whether
+  that is over a year old.
+- **Rate limits**: the headers a site sends. A 429 with a `Retry-After` of 10 seconds or less is
+  waited out and asked again once; a 429 on robots.txt or a sitemap stops the side requests.
+- **Login walls**, **redirects** and **timing**.
 
-### Platform APIs
+A blocked page gets no side requests: robots.txt, sitemaps, platform probes and search are
+skipped.
 
-When the page is built on a platform with a public API, scrapalyser tries it and, when it answers
-with JSON, the verdict names the shortcut instead of a way to scrape:
+## Proving the verdict
+
+### Trying the page in Chrome
+
+`--try-browser` (same as `--engine auto`) opens the page in Chrome too when the plain fetch is
+blocked or the page needs JavaScript; `--engine browser` does it every time. Each try goes in the
+report, and Chrome's result decides the verdict:
 
 ```text
-Technology: Shopify
-Strategy: use the platform API (use Shopify products.json at /products.json: it answers with JSON, no scraping needed)
-Platform API: Shopify products.json works (/products.json); Shopify collections.json answered 404
-```
-
-| Platform | Tried |
-|---|---|
-| Shopify | `/products.json`, `/collections.json` |
-| WordPress | `/wp-json/wp/v2/posts`, at the API root the page links to |
-| WooCommerce | the Store API `/wp-json/wc/store/v1/products`, then the WordPress REST API |
-| Ghost | `/ghost/api/content/posts/` with the Content API key the theme puts on the page |
-| Drupal | `/jsonapi` |
-| Squarespace | the page with `?format=json` |
-
-Each is one small request (`limit=1` where the API takes it), and a blocked page gets none.
-
-These outputs come from the local test site in `apps/scrapalyser/testdata`, with its address
-replaced by `shop.example`.
-
-## Install
-
-Each tagged release has a Linux x86-64 binary and an Apple silicon (arm64) macOS binary. Each is
-one file, with the Chrome helper for `fetch --browser` built in:
-
-```bash
-tar -xzf scrapalyser-vX.Y.Z-macos-arm64.tar.gz    # or ...-linux-x64.tar.gz
-sudo install scrapalyser /usr/local/bin/
-```
-
-The macOS binary has OpenSSL built in and needs no Homebrew. It isn't signed, so the first run
-may need `xattr -d com.apple.quarantine scrapalyser` after a download in a browser. Elsewhere,
-build it from source (below).
-
-## Prerequisites
-
-- [Blood 0.0.23](https://github.com/anomalyco/blood) — the programming language and build tool
-- [clang/lld](https://llvm.org/) — for native builds
-- [OpenSSL](https://www.openssl.org/) — `libssl`/`libcrypto` and their headers, for the HTTP client's TLS
-  (Homebrew `openssl` on macOS, `libssl-dev` on Debian/Ubuntu)
-- [python3](https://www.python.org/) — for integration tests
-
-## Build
-
-```bash
-blood build scrapapp.main -o /tmp/scrapalyser
-```
-
-## Usage
-
-```bash
-/tmp/scrapalyser <url> [url...] [options]            # scan and report
-/tmp/scrapalyser fetch <url> [page options]           # print one page
-/tmp/scrapalyser parse <url> [page options] < page.html
-```
-
-## Flags
-
-From `USAGE`:
-
-| Flag | Description |
-|------|-------------|
-| `--json` | Print JSON instead of the text report |
-| `--search QUERY` | Find the site's own search and run QUERY through it; results go in the report |
-| `--proxy URL` | Send requests through a proxy (`$SCRAPALYSER_PROXY` env var); also `USER:PASS@HOST:PORT`, `HOST:PORT:USER:PASS` or `HOST:PORT` as providers hand them out |
-| `--timeout SEC` | Time limit for each URL, page and side requests (default: 30) |
-| `--workers N` | URLs scanned at the same time (default: 4) |
-| `--save PATH` | Write the report of a single URL to PATH |
-| `--save-dir DIR` | Write one report per URL into DIR |
-| `--user-agent TEXT` | User-Agent header (default: a Chrome-like one) |
-| `--cookie "name=value"` | A cookie for the site of each URL, for pages behind a login. Repeat it, or join several with `;` |
-| `--cookies FILE` | A browser's cookies, as its JSON export or a cookies.txt; each goes only to its own domain |
-| `--allow-private-network` | Allow private and loopback addresses |
-| `--fail-if-blocked` | Exit with status 3 when a page is blocked, for a CI check that a target can still be scraped |
-| `--urls-from FILE` | Scan the URLs in FILE too, one a line (`#` starts a comment); `-` reads them from standard input |
-| `--ndjson` | One JSON report a line, printed as soon as each URL is done (in the order they finish) |
-| `--respect-robots` | With `--search` (and for `fetch`), ask for no page that robots.txt disallows |
-| `--repeat N` | Scan each page N times (at most 20), a second apart, and report whether the answer holds |
-| `--engine ENGINE` | `static` (default): the plain fetch only; `auto`: Chrome too when the plain fetch is blocked or the page needs JavaScript; `browser`: Chrome every time |
-| `--try-browser` | Same as `--engine auto` |
-| `--screenshot FILE` | With Chrome, save a PNG of its window (one URL) |
-| `--version` | Print the version |
-| `--help` | Print this help |
-
-## Printing a page: fetch and parse
-
-`fetch` and `parse` do what [Vein](https://github.com/ferdiunal/vein)'s commands of the same names do,
-without Vein's Chrome rendering: `fetch` gets one page with scrapalyser's client (browser headers,
-cookies, redirects, the private-network guard and `--proxy`), and `parse` reads HTML from standard
-input (up to 100 MiB) and uses the URL only to resolve links. Either prints the page to standard
-output.
-
-```bash
-/tmp/scrapalyser fetch https://example.com --dump text
-/tmp/scrapalyser fetch https://shop.example/search?q=pads --select 'main a' --dump links
-/tmp/scrapalyser fetch https://shop.example/ --json            # title, text, headings, links, images, meta, JSON-LD, tables
-/tmp/scrapalyser parse https://shop.example/ --require h1 --markdown < page.html
-```
-
-| Page option | What it does |
-|---|---|
-| `--dump html\|text\|content\|links\|json\|markdown\|accessibility` | Parsed HTML (default), visible text, DOM `textContent`, links, JSON, Markdown or the accessibility tree |
-| `--json` | The page as one JSON value. Same as `--dump json` |
-| `--markdown` | Markdown. Same as `--dump markdown` |
-| `--accessibility` | The accessibility tree: role, name, ARIA states and tabindex of each element. Same as `--dump accessibility` |
-| `--select CSS` | Print only the elements that match |
-| `--require CSS` | Fail before printing if no element matches |
-| `--output FILE`, `-o FILE` | Write to a file |
-
-`fetch` also takes `--proxy`, `--timeout`, `--user-agent`, `--cookie`, `--cookies` and `--allow-private-network`. JSON,
-Markdown and accessibility treat an HTTP error or an antibot page as a failure (exit 1); the other formats print the
-page and warn on standard error. The text, Markdown and JSON code in `pkg/dump` is Vein's, under its
-licence (see `LICENSE-vein` and `NOTICE-vein`).
-
-## Pages that need JavaScript: fetch --browser
-
-`fetch --browser` opens the page in Chrome without a window and prints the DOM it built, in any
-`--dump` format; `--show-browser` opens a window, to pass a verification by hand. It runs Vein's
-helper, `scrapalyser-browser.py`, which is built into the binary; `$SCRAPALYSER_BROWSER_HELPER`
-can name another copy to run instead. After editing the helper, run
-`python3 tools/embed-browser-helper.py` to rebuild `browser_helper.blood`. It needs Python
-3.11+, Playwright for Python and Google Chrome. Chrome uses its own network, through the helper's guard that only lets public HTTPS
-addresses through, so `--browser` takes no `--proxy`, cookies, `--user-agent` or
-`--allow-private-network`.
-
-```bash
-/tmp/scrapalyser fetch https://app.example/catalogue --browser --markdown
-```
-
-### Trying the page in Chrome during a scan
-
-`--try-browser` (`--engine auto`) opens the page in Chrome too when the plain fetch is blocked or
-the page needs JavaScript; `--engine browser` does it every time. Each try goes in the report, so
-the verdict says what happened instead of guessing: `attempts` in JSON, an `Engines:` line in
-text.
-
-```
 Strategy: needs JS rendering (Chrome loaded the page (200) where the plain fetch was refused (403): scrape it with a real browser; plain fetch: a JavaScript challenge by Cloudflare must run in a real browser before the page shows)
 Engines: static 403 (refused: js_challenge), browser 200 (passed)
 Observed API: GET /api/products (200, application/json); 3 calls to other sites
 ```
 
-When Chrome is refused too, the verdict moves to `residential_ip` (or `blocked` for a captcha):
-from this IP even a real browser fails. While Chrome has the page, the XHR and fetch calls it
-makes are recorded in `observed_api`, the page's own site first; JSON endpoints there lead the
-verdict's last reason, since calling them directly may skip the browser. `--screenshot FILE`
-saves Chrome's window, the block page included. Chrome uses this machine's own network, so these
-take no `--proxy`, cookies or `--user-agent`; with `--allow-private-network`, the plain fetch may
-reach a private address but Chrome still opens only public HTTPS pages.
+- Chrome gets through where the plain fetch was refused: `js_rendering`.
+- Chrome is refused too: `residential_ip`, since from this IP even a real browser fails. A captcha
+  in Chrome is `blocked`.
+- While Chrome has the page, its XHR and fetch calls are recorded (`observed_api`), the page's own
+  site first. JSON endpoints there are named in the verdict, since calling them directly may skip
+  the browser.
+- `--screenshot shot.png` saves Chrome's window, the block page included.
 
-## MCP server (for agents)
+Chrome uses this machine's own network, so `--engine auto|browser` takes no `--proxy`, cookies or
+`--user-agent`. With `--allow-private-network` the plain fetch may reach a private address, but
+Chrome still opens only public HTTPS pages. Chrome needs Python 3.11+, Playwright for Python and
+Google Chrome on the machine; the helper script that drives it is built into the binary.
 
-`scrapalyser mcp` serves the scanner to an agent over the Model Context Protocol, one JSON-RPC
-message a line on standard input and output, so the agent can ask "can I scrape this, and how?"
-before it spends a browser on a site. It takes `--proxy`, `--timeout`, `--user-agent`, `--cookie`,
-`--cookies` and `--allow-private-network`, which apply to every call.
+### Scanning again
 
-| Tool | Arguments | Returns |
-|---|---|---|
-| `scan` | `url`, optional `search`, `engine` (`static` by default, `auto`, `browser`) | The JSON report, ending in `verdict.strategy` with its reasons |
-| `search` | `url`, `query` | The site's own search results, with the page's verdict |
-| `fetch` | `url`, optional `format` (`markdown` by default, `text`, `content`, `links`, `json`, `accessibility`, `html`), `select`, `max_chars` (20000 by default, 0 for all) | The page without a browser |
+One scan is one IP at one moment. `--repeat 3` scans the page three times, a second apart, and
+says whether the answer holds:
 
-```json
-{ "mcpServers": { "scrapalyser": { "command": "/usr/local/bin/scrapalyser", "args": ["mcp"] } } }
+```text
+Strategy: needs residential IP (blocked in 1 of 3 scans: the site judges requests one by one, so one scan proves little; ...)
+Repeat: 3 scans, blocked 1/3, verdict unstable (static_fetch, residential_ip, static_fetch)
 ```
 
-The message handling is Vein's `pkg/mcp`, under its licence.
+The repeats fetch the page only, without robots.txt, sitemaps or probes.
 
-## Searching a site (for agents)
-
-`--search QUERY` lets an agent get something from a site in one call, with no browser: after the
-scan, scrapalyser finds the site's own search and runs the query through it.
+## Many sites at once
 
 ```bash
-/tmp/scrapalyser https://shop.example/ --search "brake pads" --json
+sitescry --urls-from sites.txt --ndjson --workers 16 | jq -r 'select(.verdict.strategy == "platform_api") | .url'
 ```
 
-It looks for a search in this order and tries at most 3: an OpenSearch description
-(`<link rel="search">`), a schema.org `SearchAction` in JSON-LD, a GET search form on the page,
-then the platform's usual search path for the detected technology (WordPress `/?s=`, Shopify
-`/search?q=`, Drupal, Joomla, Webflow). POST forms and search boxes that only work with
-JavaScript are not run.
+- `--urls-from FILE` reads one URL a line (`#` starts a comment); `-` reads standard input.
+- `--ndjson` prints each report as one line of JSON the moment its URL is done.
+- `--save PATH` writes one report, `--save-dir DIR` one file per URL.
+- `--fail-if-blocked` exits with status 3 when a page is blocked, for a CI check that a target can
+  still be scraped.
 
-The report gains a `search` object (`null` without `--search`):
+Exit status: 0 on success, 1 on failure, 2 for a command line error, 3 for `--fail-if-blocked` and
+a blocked page (a failure still gives 1).
+
+## Searching a site
+
+`--search QUERY` runs a query through the site's own search after the scan, with no browser:
+
+```bash
+sitescry https://shop.example/ --search "brake pads" --json
+```
+
+It looks for an OpenSearch description, a schema.org `SearchAction`, a GET search form on the
+page, then the platform's usual search path (WordPress `/?s=`, Shopify `/search?q=`, Drupal,
+Joomla, Webflow), and tries at most 3. The report gains a `search` object:
 
 | Key | Meaning |
 |-----|---------|
@@ -275,43 +181,167 @@ The report gains a `search` object (`null` without `--search`):
 | `tried` | Every search request made, with its status, hit count and any error |
 | `error` | Why there are no results, for `no_search_found`, `blocked` and `failed` |
 
-The exit code stays 0 when the page was scanned; read `search.outcome` for the search itself.
+`--respect-robots` skips a search page that robots.txt disallows. The exit code stays 0 when the
+page was scanned; read `search.outcome` for the search itself.
 
-## Rate limits
+## Printing a page: fetch and parse
 
-A page that answers 429 with a `Retry-After` of 10 seconds or less is asked for again once, after
-that wait, within `--timeout`; the report says so (`Retried:` and JSON `retry`). A longer wait, or
-a date, is not waited out: the page reads as rate limited. When robots.txt or a sitemap answers
-429, scrapalyser sends that site no more side requests (sitemaps, platform API probes, the search)
-and the verdict says to pace requests (`side_rate_limited`).
+`fetch` gets one page with sitescry's client (browser headers, cookies, redirects, the
+private-network guard, the proxy) and prints it. `parse` does the same with HTML from standard
+input (up to 100 MiB), using the URL only to resolve links, and makes no requests.
 
-## Proxy and private-network behaviour
+```bash
+sitescry fetch https://example.com --dump text
+sitescry fetch 'https://shop.example/search?q=pads' --select 'main a' --dump links
+sitescry fetch https://shop.example/ --json         # title, text, headings, links, images, meta, JSON-LD, tables
+sitescry parse https://shop.example/ --require h1 --markdown < page.html
+sitescry fetch https://app.example/catalogue --browser --markdown
+```
 
-- If `--proxy` is set, requests go through the specified proxy.
-- Otherwise, `$SCRAPALYSER_PROXY` environment variable is used if set.
-- `--allow-private-network` allows resolving private/loopback addresses.
-- Without the flag, private addresses (e.g. `127.0.0.1`, `169.254.169.254`) are rejected: in the
-  URL, after every redirect (the page's, robots.txt's, the sitemaps', the search's and the platform
-  API probes'), and in every DNS answer before a connection is made.
-- Through an HTTP proxy or `socks5h`, the proxy looks names up. scrapalyser looks each name up
-  first and refuses it when it resolves to a private address or does not resolve here. The proxy's
-  own lookup can still differ (a name whose answer changes); `socks5` and `socks4` proxies resolve
-  locally and leave no such gap.
-- `fetch --browser` sends Chrome through a local tunnel that checks every address Chrome connects to.
+| Page option | What it does |
+|---|---|
+| `--dump html\|text\|content\|links\|json\|markdown\|accessibility` | Parsed HTML (default), visible text, DOM `textContent`, links, JSON, Markdown or the accessibility tree |
+| `--json`, `--markdown`, `--accessibility` | Short for the `--dump` value of the same name |
+| `--select CSS` | Print only the elements that match |
+| `--require CSS` | Fail before printing if no element matches |
+| `--output FILE`, `-o FILE` | Write to a file |
+| `--browser` | `fetch` only: open the page in Chrome without a window and print the DOM it built |
+| `--show-browser` | Like `--browser`, in a window, to pass a verification by hand |
+| `--screenshot FILE` | With `--browser`, also save a PNG of Chrome's window |
+| `--respect-robots` | `fetch` only: refuse a page that robots.txt disallows |
 
-## Running tests
+JSON, Markdown and accessibility treat an HTTP error or an antibot page as a failure (exit 1); the
+other formats print the page and warn on standard error.
+
+## For agents: the MCP server
+
+`sitescry mcp` serves the scanner over the Model Context Protocol, one JSON-RPC message a line on
+standard input and output, so an agent can ask "can I scrape this, and how?" before it spends a
+browser on a site.
+
+```json
+{ "mcpServers": { "sitescry": { "command": "/usr/local/bin/sitescry", "args": ["mcp"] } } }
+```
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `scan` | `url`, optional `search`, `engine` (`static` by default, `auto`, `browser`) | The JSON report, ending in `verdict.strategy` with its reasons |
+| `search` | `url`, `query` | The site's own search results, with the page's verdict |
+| `fetch` | `url`, optional `format` (`markdown` by default, `text`, `content`, `links`, `json`, `accessibility`, `html`), `select`, `max_chars` (20000 by default, 0 for all) | The page without a browser |
+
+`mcp` takes `--proxy`, `--timeout`, `--user-agent`, `--cookie`, `--cookies` and
+`--allow-private-network`, which apply to every call.
+
+## Proxies and the private network
+
+- `--proxy`, or `$SITESCRY_PROXY`, takes a URL (`http`, `https`, `socks4`, `socks4a`, `socks5`,
+  `socks5h`) or the shapes providers hand out: `USER:PASS@HOST:PORT`, `HOST:PORT:USER:PASS` and
+  `HOST:PORT`. The host starts after the last `@`, so a password may hold `@` and `:`.
+- A proxy that refuses the login says so: "the proxy refused the credentials (407)". The password
+  never appears in a message.
+- Private and loopback addresses (`127.0.0.1`, `169.254.169.254`, `10.0.0.0/8` and the rest) are
+  refused in the URL, after every redirect (the page's and every side request's), and in every DNS
+  answer before a connection is made. `--allow-private-network` lifts that.
+- Through an HTTP proxy or `socks5h`, the proxy looks names up itself. sitescry looks each name up
+  first and refuses one that resolves to a private address, or not at all, here; the proxy's own
+  answer can still differ. `socks5` and `socks4` resolve locally and leave no such gap.
+- Chrome goes through a local tunnel that checks every address it connects to.
+
+## All options
+
+| Option | Description |
+|------|-------------|
+| `--json` | Print JSON instead of the text report |
+| `--ndjson` | One JSON report a line, printed as each URL finishes |
+| `--search QUERY` | Run QUERY through the site's own search; results go in the report |
+| `--engine static\|auto\|browser` | Which engines try the page (default `static`) |
+| `--try-browser` | Same as `--engine auto` |
+| `--screenshot FILE` | With Chrome, save a PNG of its window (one URL) |
+| `--repeat N` | Scan each page N times (at most 20) and report whether the answer holds |
+| `--proxy SETTING` | Send requests through a proxy (default: `$SITESCRY_PROXY`) |
+| `--timeout SEC` | Time limit for each URL, page and side requests (default: 30) |
+| `--workers N` | URLs scanned at the same time (default: 4) |
+| `--urls-from FILE` | Scan the URLs in FILE too; `-` reads standard input |
+| `--save PATH` | Write the report of a single URL to PATH |
+| `--save-dir DIR` | Write one report per URL into DIR |
+| `--user-agent TEXT` | User-Agent header (default: a Chrome-like one) |
+| `--cookie "name=value"` | A cookie for each URL's site, for pages behind a login. Repeat it, or join several with `;` |
+| `--cookies FILE` | A browser's cookies, as its JSON export or a cookies.txt; each goes only to its own domain |
+| `--allow-private-network` | Allow private and loopback addresses |
+| `--fail-if-blocked` | Exit with status 3 when a page is blocked |
+| `--respect-robots` | With `--search` (and for `fetch`), ask for no page that robots.txt disallows |
+| `--version`, `--help` | Print the version or the help |
+
+`sitescry --help` prints the same list with the page options. `$SCRAPALYSER_PROXY` and
+`$SCRAPALYSER_BROWSER_HELPER`, the names from before the rename, are still read when the new ones
+are unset.
+
+## JSON output
+
+```json
+{
+  "schema_version": 1,
+  "url": "https://shop.example/",
+  "status": 200,
+  "blocked": false,
+  "antibot": { "detected": false, "name": null, "all": [] },
+  "cdn": ["Cloudflare"],
+  "technology": "Next.js",
+  "embedded_data": { "detected": true, "sources": [{ "type": "Next.js (__NEXT_DATA__)", "selector": "script#__NEXT_DATA__", "size": 952320, "schema_types": null }] },
+  "verdict": { "strategy": "static_fetch", "reasons": ["the page is drawn by JavaScript, but its data is embedded (Next.js (__NEXT_DATA__))"] },
+  "attempts": [{ "engine": "static", "status": 200, "passed": true, "blocking": null, "note": null }],
+  "observed_api": [],
+  "repeat": null
+}
+```
+
+The full report also has `final_url`, `redirects`, `timing`, `retry`, `blocking`, `platform_api`,
+`client_redirect`, `js_required`, `api`, `robots_txt`, `sitemap`, `rate_limit`, `login_wall`,
+`proxy`, `screenshot` and `search`. An error is `{"schema_version": 1, "url": ..., "error": ...}`.
+`schema_version` goes up when a field is renamed or removed or changes meaning; a new field leaves
+it as it is.
+
+## Install
+
+Each tagged release has a Linux x86-64 binary and an Apple silicon (arm64) macOS binary, each one
+file with the Chrome helper built in:
+
+```bash
+tar -xzf sitescry-vX.Y.Z-macos-arm64.tar.gz    # or ...-linux-x64.tar.gz
+sudo install sitescry /usr/local/bin/
+```
+
+The macOS binary has OpenSSL built in and needs no Homebrew. It isn't signed, so the first run may
+need `xattr -d com.apple.quarantine sitescry` after a download in a browser.
+
+## Build from source
+
+You need [Blood 0.0.23](https://github.com/anomalyco/blood), clang/lld, OpenSSL with its headers
+(Homebrew `openssl@3` on macOS, `libssl-dev` on Debian and Ubuntu) and Python 3 for the
+integration test.
+
+```bash
+blood build sitescryapp.main -o /tmp/sitescry
+```
+
+Tests:
 
 ```bash
 blood check
-blood lint pkg/scrapalyser pkg/suffix pkg/dump apps/scrapalyser
-blood lint --dead --entry scrapapp.main pkg/scrapalyser apps/scrapalyser
-blood test pkg/scrapalyser pkg/suffix pkg/dump apps/scrapalyser
-sh apps/scrapalyser/testdata/integration.sh
+blood lint pkg/sitescry pkg/suffix pkg/dump pkg/mcp apps/sitescry
+blood test pkg/sitescry pkg/suffix pkg/dump pkg/mcp apps/sitescry
+sh apps/sitescry/testdata/integration.sh
 ```
 
-## License
+The integration test runs against a local site, with block pages for each antibot vendor in
+`apps/sitescry/testdata/blockpages` and a stand-in for Chrome. After editing the Chrome helper,
+`apps/sitescry/sitescry-browser.py`, run `python3 tools/embed-browser-helper.py` to rebuild the
+copy built into the binary; `$SITESCRY_BROWSER_HELPER` can name another copy to run instead.
 
-MIT (see `LICENSE`). The detection rules come from the MIT-licensed Python
-[scrapalyser](https://github.com/codesme34/scrapalyser); the code vendored from
-[Vein](https://github.com/ferdiunal/vein) stays under the Apache License 2.0 (`LICENSE-vein`,
-`NOTICE-vein`).
+## Credits and license
+
+MIT (see `LICENSE`). sitescry began as a Blood port of the MIT-licensed Python
+[scrapalyser](https://github.com/codesme34/scrapalyser), whose detection rules and test cases it
+still builds on. `fetch`, `parse`, the page formats, the MCP message handling and the Chrome
+helper come from [Vein](https://github.com/ferdiunal/vein) and stay under the Apache License 2.0
+(`LICENSE-vein`, `NOTICE-vein`).

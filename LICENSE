@@ -22,14 +22,14 @@ SOFTWARE.
 
 ---
 
-The detection rules, signature tables and test cases in pkg/scrapalyser are
+The detection rules, signature tables and test cases in pkg/sitescry are
 ported from scrapalyser (https://github.com/codesme34/scrapalyser), under the
 same MIT License:
 
 Copyright (c) 2026 alex34500
 
 Other parts keep their own licences: the packages vendored from Vein
-(https://github.com/ferdiunal/vein) and apps/scrapalyser/scrapalyser-browser.py
+(https://github.com/ferdiunal/vein) and apps/sitescry/sitescry-browser.py
 are under the Apache License 2.0 (see LICENSE-vein and NOTICE-vein);
 pkg/brotli and pkg/h2 keep the LICENSE files in their folders; and pkg/regex
 and pkg/verify come from Blood (https://github.com/anomalyco/blood) under the

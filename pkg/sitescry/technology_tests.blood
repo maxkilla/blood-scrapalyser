@@ -1,0 +1,95 @@
+/// Ported from upstream `tests/test_detectors.py`.
+namespace sitescry
+
+priv fn tech_of(page: str, url: str, headers: Vec<(str, str)>) -> str {
+    detect_technology(url, headers, html.parse_html(page), page)
+}
+
+test "search results linking to wordpress are not wordpress" {
+    let page = "<a href=\"https://blog.fr/wp-content/x.jpg\">r</a><img src=\"https://blog.fr/wp-content/uploads/a.png\">"
+    assert tech_of(page, "https://www.google.com/search?q=a", []) == STATIC_HTML
+}
+
+test "wordpress" {
+    let url = "https://monsite.fr/"
+    assert tech_of("<link rel=\"stylesheet\" href=\"/wp-content/themes/t/style.css\">", url, []) == "WordPress"
+    assert tech_of("<script src=\"https://cdn.monsite.fr/wp-includes/js/jquery.js\"></script>", url, []) == "WordPress"
+    assert tech_of("<meta name=\"generator\" content=\"WordPress 6.5\">", url, []) == "WordPress"
+    assert tech_of("", url, [("x-pingback", "https://monsite.fr/xmlrpc.php")]) == "WordPress"
+}
+
+test "nextjs" {
+    assert tech_of("<script id=\"__NEXT_DATA__\" type=\"application/json\">{}</script>", "https://monsite.fr/", []) == "Next.js"
+    assert tech_of("", "https://monsite.fr/", [("x-powered-by", "Next.js")]) == "Next.js"
+}
+
+test "the first signature in order wins" {
+    // Both Next.js and React markers: Next.js comes first.
+    assert tech_of("<div data-reactroot></div><script src=\"/_next/static/a.js\"></script>", "https://a.fr/", []) == "Next.js"
+    assert tech_of("<div data-reactroot></div>", "https://a.fr/", []) == "React"
+    assert tech_of("<script src=\"https://cdn.shopify.com/s/x.js\"></script>", "https://a.fr/", []) == "Shopify"
+}
+
+test "plain pages are static html" {
+    assert tech_of("<p>hello</p>", "https://a.fr/", [("server", "nginx")]) == STATIC_HTML
+}
+
+test "shop.example.co.uk with other.co.uk assets is not wordpress" {
+    // Assets from a different origin (other.co.uk) should not trigger WordPress detection
+    let page = "<link rel=\"stylesheet\" href=\"https://other.co.uk/wp-content/themes/t/style.css\"></link>"
+    assert tech_of(page, "https://shop.example.co.uk/", []) == STATIC_HTML
+}
+
+test "shop.example.co.uk with cdn.example.co.uk assets is wordpress" {
+    // Assets from cdn.example.co.uk should trigger WordPress detection
+    let page = "<script src=\"https://cdn.example.co.uk/wp-includes/js/jquery.js\"></script>"
+    assert tech_of(page, "https://shop.example.co.uk/", []) == "WordPress"
+}
+
+/// A MediaWiki page whose class names, text and scripts contain Angular's marker words.
+priv const MEDIAWIKI_PAGE: str = """
+<!DOCTYPE html><html class="client-nojs vector-feature-loading-app-enabled" lang="en" dir="ltr">
+<head><meta name="generator" content="MediaWiki 1.44.0-wmf.8"><title>Hong Kong-app - Wikipedia</title>
+<script>RLCONF={"wgPageParseReport":{"limitreport":{"rendering-version":"2","ng-app":1}},"skin":"vector-2022"};</script>
+<script async src="/w/load.php?lang=en&modules=startup&only=scripts&skin=vector-2022"></script></head>
+<body class="skin-vector mediawiki ltr sitedir-ltr"><div id="mw-content-text"><p>The Sing-app ferry and its _nghost dock, ng-version 3.</p></div></body></html>
+"""
+
+test "mediawiki pages with angular-like words are mediawiki" {
+    assert tech_of(MEDIAWIKI_PAGE, "https://en.wikipedia.org/wiki/Main_Page", []) == "MediaWiki"
+    // The body class alone, without the generator tag.
+    assert tech_of("<body class=\"skin-vector mediawiki ltr\"><p>x</p></body>", "https://wiki.test/", []) == "MediaWiki"
+}
+
+test "markers in page text are not signatures" {
+    let url = "https://a.test/"
+    let prose = "<p>Debugging __NEXT_DATA__, __nuxt, data-reactroot, data-v-1234, svelte-kit, Shopify.theme and wixSite on our blog.</p>"
+    assert tech_of(prose, url, []) == STATIC_HTML
+    // A class name that merely contains a marker.
+    assert tech_of("<div class=\"not-mediawiki svelte\">x</div>", url, []) == STATIC_HTML
+}
+
+test "each signature by its context" {
+    let url = "https://a.test/"
+    assert tech_of("<div id=\"__nuxt\"></div>", url, []) == "Nuxt"
+    assert tech_of("<script>window.__NUXT__={}</script>", url, []) == "Nuxt"
+    assert tech_of("<script>self.__next_f.push([1,\"\"])</script>", url, []) == "Next.js"
+    assert tech_of("<div data-reactid=\".0\"></div>", url, []) == "React"
+    assert tech_of("<div data-v-7ba5bd90 class=\"card\"></div>", url, []) == "Vue"
+    assert tech_of("<h1 class=\"title svelte-1x2y3z\">Hi</h1>", url, []) == "Svelte"
+    assert tech_of("<body data-sveltekit-preload-data=\"hover\"></body>", url, []) == "Svelte"
+    assert tech_of("<script>Shopify.theme = {\"name\":\"Dawn\"}</script>", url, []) == "Shopify"
+    assert tech_of("<html data-wf-page=\"5f\" data-wf-site=\"5e\"></html>", url, []) == "Webflow"
+    assert tech_of("<link rel=\"https://api.w.org/\" href=\"https://a.test/wp-json/\">", url, []) == "WordPress"
+    assert tech_of("<input data-drupal-selector=\"edit-submit\">", url, []) == "Drupal"
+}
+
+test "angular is found by its attributes and scripts" {
+    let url = "https://a.test/"
+    assert tech_of("<app-root ng-version=\"17.3.1\"></app-root>", url, []) == "Angular"
+    assert tech_of("<html ng-app=\"shop\"><body></body></html>", url, []) == "Angular"
+    assert tech_of("<div data-ng-app=\"shop\"></div>", url, []) == "Angular"
+    assert tech_of("<app-header _nghost-ng-c4182341385></app-header>", url, []) == "Angular"
+    assert tech_of("<script src=\"/js/angular.min.js\"></script>", url, []) == "Angular"
+    assert tech_of("<div class=\"ng-app\">ng-version</div>", url, []) == STATIC_HTML
+}

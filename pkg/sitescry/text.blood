@@ -1,0 +1,167 @@
+/// The plain-text English report.
+namespace sitescry
+
+priv fn or_none(v: Option<str>) -> str { match v { .Some(s) => s.clone(), .None => "none" } }
+
+/// A crawl delay as Python prints a float: `5.0`, `2.5`.
+pub fn show_delay(d: f64) -> str {
+    let s = std.text.show(d)
+    if s.contains(".") || s.contains("e") || s.contains("n") || s.contains("i") { s } else { "$s.0" }
+}
+
+priv fn yes_no(b: bool) -> str { if b { "true" } else { "false" } }
+
+priv fn plural(n: u64, one: str, many: str) -> str { "$n ${if n == 1 { one } else { many }}" }
+
+/// A size as the report rounds it: "~21 KB", "~1.2 MB", "<1 KB".
+pub fn approx_size(chars: u64) -> str {
+    if chars < 1024 { return "<1 KB" }
+    if chars < 1_048_576 { return "~${(chars + 512) / 1024} KB" }
+    let tenths = (chars * 10 + 524_288) / 1_048_576
+    "~${tenths / 10}.${tenths % 10} MB"
+}
+
+/// What an extractor needs to know of one source: what it is, where, how big, and its schema types.
+/// `JSON-LD (schema.org) in script[type="application/ld+json"] (~21 KB; ItemList, BreadcrumbList)`.
+pub fn source_text(s: Source) -> str {
+    let types = match s.schema_types { .Some(t) => if t.is_empty() { "" } else { "; ${std.text.join(t, ", ")}" }, .None => "" }
+    let place = if s.kind.contains(s.selector) { "" } else { " in ${s.selector}" }
+    "${s.kind}$place (${approx_size(s.size)}$types)"
+}
+
+/// "index of 40 sitemaps; the first holds 50000 URLs; newest lastmod 2026-12-20 (stale)".
+priv fn sitemap_contents_line(sm: SitemapInfo) -> str {
+    let parts: Vec<str> = []
+    if sm.sitemap_count is .Some(n) { parts.push("index of ${plural(n, "sitemap", "sitemaps")}") }
+    if sm.url_count is .Some(n) {
+        let count = "${if sm.url_count_complete { "" } else { "at least " }}${plural(n, "URL", "URLs")}"
+        parts.push(if sm.sitemap_count.is_some() { "the first holds $count" } else { count })
+    }
+    let fresh = match sm.stale { .Some(true) => " (stale: over a year old)", _ => "" }
+    parts.push("newest lastmod ${or_none(sm.newest_lastmod)}$fresh")
+    std.text.join(parts, "; ")
+}
+
+/// The report as the lines of the spec's text layout, without a trailing newline.
+pub fn render_text(r: Report) -> str {
+    let lines: Vec<str> = []
+    lines.push("URL: ${r.url}")
+    if !r.final_url.is_empty() {
+        let hops: Vec<str> = ["${h.status} ${h.url}${if h.via is .Some("meta_refresh") { " (meta refresh)" } else { "" }}" for h in r.redirects]
+        let chain = if hops.is_empty() { "no redirects" } else { "${hops.len()} redirect${if hops.len() == 1 { "" } else { "s" }}: ${std.text.join(hops, ", ")}" }
+        lines.push("Final URL: ${r.final_url} ($chain)")
+    }
+    if r.timing is .Some(t) { lines.push("Response time: ${t.total_ms} ms (first byte ${t.first_byte_ms} ms)") }
+    if r.retry is .Some(rt) { lines.push("Retried: once, ${rt.waited_ms} ms after a ${rt.status} with Retry-After") }
+    lines.push("Status: ${r.status}")
+    if r.verdict is .Some(v) { lines.push("Strategy: ${strategy_label(v.strategy)} (${std.text.join(v.reasons, "; ")})") }
+    if r.attempts.len() > 1 { lines.push("Engines: ${engines_line(r.attempts)}") }
+    if !r.observed_api.is_empty() { lines.push("Observed API: ${observed_line(r.observed_api)}") }
+    if r.screenshot is .Some(shot) { lines.push("Screenshot: $shot") }
+    match r.blocking {
+        .Some(b) => {
+            let detail = b.reason.clone()
+            if b.code is .Some(c) { detail.push(", code $c") }
+            if b.ray_id is .Some(ray) { detail.push(", cf-ray $ray") }
+            lines.push("Blocked: yes ($detail)")
+        }
+        .None => lines.push(if r.blocked { "Blocked: yes" } else { "Blocked: no" })
+    }
+    lines.push("Antibot: ${or_none(r.antibot.name)} (all: ${std.text.join(r.antibot.all, ", ")})")
+    lines.push("CDN: ${if r.cdn.is_empty() { "none" } else { std.text.join(r.cdn, ", ") }}")
+    if r.blocked {
+        lines.push("Technology: $BLOCKED")
+        lines.push("JS required: $BLOCKED")
+        lines.push("API endpoints: $BLOCKED")
+        lines.push("Embedded data: $BLOCKED")
+        lines.push("robots.txt: $BLOCKED")
+        lines.push("Sitemap: $BLOCKED")
+    } else {
+        lines.push("Technology: ${or_none(r.technology)}")
+        if r.platform_api is .Some(p) {
+            let parts: Vec<str> = [if e.works { "${e.label} works (${path_only(e.url)})" } else { "${e.label} ${e.problem ?? "did not work"}" } for e in p.endpoints]
+            for n in p.notes { parts.push(n.clone()) }
+            lines.push("Platform API: ${std.text.join(parts, "; ")}")
+        }
+        if r.client_redirect is .Some(c) {
+            let how = if c.kind == "meta_refresh" { "meta refresh${match c.delay_s { .Some(d) => " after ${show_delay(d)} s", .None => "" }}" } else { "JavaScript" }
+            lines.push("Client redirect: $how to ${or_none(c.target)}")
+        }
+        lines.push("JS required: ${match r.js_required { .Some(b) => yes_no(b), .None => "unknown" }}")
+        let endpoints: Vec<str> = match r.api { .Some(a) => a.endpoints.clone(), .None => [] }
+        lines.push("API endpoints: ${if endpoints.is_empty() { "none" } else { std.text.join(endpoints, ", ") }}")
+        let kinds: Vec<str> = match r.embedded_data { .Some(e) => [source_text(s) for s in e.sources], .None => [] }
+        lines.push("Embedded data: ${if kinds.is_empty() { "none" } else { std.text.join(kinds, ", ") }}")
+        let robots_line = match r.robots_txt {
+            .Some(rb) => {
+                let delay = match rb.crawl_delay { .Some(d) => show_delay(d), .None => "none" }
+                match rb.allowed {
+                    .Some(a) => if rb.found {
+                        let target = match rb.path { .Some(p) => " for $p", .None => "" }
+                        let by = match rb.rule { .Some(rule) => " by $rule", .None => "" }
+                        "${if a { "allowed" } else { "disallowed" }}$target$by (crawl-delay: $delay)"
+                    } else { "not found (crawl-delay: none)" }
+                    .None => if rb.found { "unknown (crawl-delay: $delay)" } else { "not found (crawl-delay: none)" }
+                }
+            }
+            .None => "not found (crawl-delay: none)"
+        }
+        lines.push("robots.txt: $robots_line")
+        let sitemap_line = match r.sitemap {
+            .Some(sm) => {
+                let why = sitemap_miss_reasons(sm.checked)
+                let tail = if sm.found || why.is_empty() { "" } else { "; ${std.text.join(why, ", ")}" }
+                "${or_none(sm.url)} (${sm.urls.len()} valid, ${sm.declared_in_robots} declared in robots$tail)"
+            }
+            .None => "none (0 valid, 0 declared in robots)"
+        }
+        lines.push("Sitemap: $sitemap_line")
+        if r.sitemap is .Some(sm) && (sm.url_count.is_some() || sm.sitemap_count.is_some()) { lines.push("Sitemap contents: ${sitemap_contents_line(sm)}") }
+    }
+    let rl = r.rate_limit
+    lines.push("Rate limit: ${if rl.detected { "detected" } else { "none" }} (limit: ${or_none(rl.limit)}, remaining: ${or_none(rl.remaining)}, reset: ${or_none(rl.reset)}, retry-after: ${or_none(rl.retry_after)}, policy: ${or_none(rl.policy)})")
+    let login = match r.login_wall {
+        .Some(lw) => {
+            let state = if r.blocked { BLOCKED.clone() } else { match lw.kind { .Some(k) => "detected: $k", .None => "none" } }
+            "$state (login available: ${yes_no(lw.login_available)})"
+        }
+        .None => if r.blocked { "$BLOCKED (login available: false)" } else { "none (login available: false)" }
+    }
+    lines.push("Login wall: $login")
+    lines.push("Proxy: ${or_none(r.proxy)}")
+    if r.repeat is .Some(rp) { lines.push("Repeat: ${repeat_line(rp)}") }
+    if r.search is .Some(s) { push_search_lines(mut lines, s) }
+    std.text.join(lines, "\n")
+}
+
+/// The page's own calls first, JSON ones marked, five at most: "GET /api/items (200, application/json)".
+priv fn observed_line(calls: Vec<ObservedCall>) -> str {
+    let own: Vec<ObservedCall> = [c.clone() for c in calls if c.first_party]
+    let shown: Vec<str> = []
+    for c in own[..std.num.min(own.len(), 5)] {
+        let kind = if c.content_type.is_empty() { "" } else { ", ${c.content_type}" }
+        shown.push("${c.method} ${path_only(c.url)} (${c.status}$kind)")
+    }
+    let others = calls.len() - own.len()
+    let more = own.len() - shown.len()
+    let tail: Vec<str> = []
+    if more > 0 { tail.push("$more more of its own") }
+    if others > 0 { tail.push("${plural(others, "call", "calls")} to other sites") }
+    let head = if shown.is_empty() { "none to its own site" } else { std.text.join(shown, ", ") }
+    if tail.is_empty() { head } else { "$head; ${std.text.join(tail, ", ")}" }
+}
+
+/// The search section: a summary line, then one line per result.
+priv fn push_search_lines(mut lines: Vec<str>, s: SearchInfo) {
+    let how = match s.source { .Some(src) => " via $src", .None => "" }
+    let at = match s.search_url { .Some(u) => " ($u)", .None => "" }
+    let detail = match s.outcome {
+        "ok" => ", ${s.results.len()} results"
+        _ => match s.error { .Some(e) => ": $e", .None => "" }
+    }
+    lines.push("Search \"${s.query}\": ${s.outcome}$how$at$detail")
+    if s.js_required is .Some(true) && s.outcome != "ok" { lines.push("  The result page needs JavaScript, so a browser may find results here.") }
+    for i in 0..s.results.len() {
+        lines.push("  ${i + 1}. ${s.results[i].title} - ${s.results[i].url}")
+    }
+}

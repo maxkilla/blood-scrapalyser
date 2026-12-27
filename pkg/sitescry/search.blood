@@ -1,0 +1,570 @@
+/// Finding a site's own search, and reading the links its result page lists.
+namespace sitescry
+
+/// Where a search template stands for the query. OpenSearch's own name for it.
+pub const QUERY_MARK: str = "{searchTerms}"
+
+/// Search outcomes, as the report gives them.
+pub const SEARCH_OK: str = "ok"
+pub const SEARCH_NO_RESULTS: str = "no_results"
+pub const SEARCH_NOT_FOUND: str = "no_search_found"
+pub const SEARCH_BLOCKED: str = "blocked"
+pub const SEARCH_FAILED: str = "failed"
+
+/// The most links a result page gives.
+pub const MAX_HITS: u64 = 25
+
+/// Input names that sites use for the query.
+priv const QUERY_NAMES: [str; 10] = ["q", "s", "query", "search", "keyword", "keywords", "k", "term", "searchterm", "search_query"]
+
+/// Link texts that move around a result page instead of leading to a result.
+priv const NAV_WORDS: [str; 10] = ["next", "previous", "prev", "more", "home", "log in", "login", "sign in", "sign up", "back"]
+
+/// Containers whose links are site navigation, not results.
+priv const NAV_TAGS: [str; 5] = ["nav", "header", "footer", "aside", "form"]
+
+@derive(std.Json)
+pub struct SearchHit { pub title: str, pub url: str }
+
+/// One search request the CLI made.
+@derive(std.Json)
+pub struct SearchAttempt {
+    pub source: str
+    pub url: str
+    /// 0 when the request failed.
+    pub status: u16
+    pub hits: u64
+    pub blocked: bool
+    pub error: Option<str>
+}
+
+@derive(std.Json)
+pub struct SearchInfo {
+    pub query: str
+    /// ok, no_results, no_search_found, blocked or failed.
+    pub outcome: str
+    /// opensearch, schema_org, form or platform.
+    pub source: Option<str>
+    pub search_url: Option<str>
+    pub status: Option<u16>
+    /// Whether the result page looks like it needs JavaScript to show its results.
+    pub js_required: Option<bool>
+    pub results: Vec<SearchHit>
+    pub tried: Vec<SearchAttempt>
+    pub error: Option<str>
+}
+
+/// A way to search the site: a URL with [[QUERY_MARK]] where the query goes.
+pub struct SearchCandidate { pub source: str, pub template: str }
+
+/// A search section with nothing run yet.
+pub fn search_info(query: str, outcome: str, move error: Option<str>) -> SearchInfo {
+    SearchInfo { query: query.clone(), outcome: outcome.clone(), source: .None, search_url: .None, status: .None, js_required: .None, results: [], tried: [], error }
+}
+
+priv fn parent_node(tree: dom.DomTree, id: dom.NodeId) -> Option<dom.NodeId> {
+    match tree.node(id) { .Some(n) => n.parent, .None => .None }
+}
+
+priv fn resolve_href(base: std.url.Url, href: str) -> Option<std.url.Url> {
+    let trimmed = href.trim()
+    if trimmed.is_empty() { return .None }
+    let r = try base.resolve(trimmed)
+    match r {
+        .Ok(u) => if u.scheme == "http" || u.scheme == "https" { .Some(u) } else { .None }
+        .Err(_) => .None
+    }
+}
+
+priv fn has_word(list: str, word: str) -> bool {
+    for w in std.text.split_whitespace(std.text.ascii_lower_str(list)) {
+        if w == word { return true }
+    }
+    false
+}
+
+/// The address of the page's OpenSearch description, from `<link rel="search">`.
+pub fn opensearch_href(tree: dom.DomTree, page_url: str) -> Option<str> {
+    let .Ok(base) = try std.url.parse(page_url) else { return .None }
+    for l in elements(tree, "link") {
+        if !has_word(attr_or_empty(tree, l, "rel"), "search") { continue }
+        let kind = std.text.ascii_lower_str(attr_or_empty(tree, l, "type").trim())
+        if kind != "application/opensearchdescription+xml" { continue }
+        if resolve_href(base, attr_or_empty(tree, l, "href")) is .Some(u) { return .Some(u.href()) }
+    }
+    .None
+}
+
+/// A template with its OpenSearch parameters other than the query filled or dropped.
+priv fn clean_opensearch(template: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < template.len() {
+        if template.byte(i) == '{' {
+            if (try template[i..].find("}")) is .Ok(close) {
+                let name = template[i + 1..i + close].clone()
+                if name == "searchTerms" { out.push(QUERY_MARK) }
+                else if name == "inputEncoding" || name == "outputEncoding" { out.push("UTF-8") }
+                else if name == "startPage" || name == "startPage?" { out.push("1") }
+                else if name == "startIndex" || name == "startIndex?" { out.push("0") }
+                i += close + 1
+                continue
+            }
+        }
+        out.push(template[i..i + 1].clone())
+        i += 1
+    }
+    out
+}
+
+/// The HTML search URL in an OpenSearch description, resolved on the description's address.
+pub fn opensearch_template(xml: str, description_url: str) -> Option<str> {
+    let .Ok(base) = try std.url.parse(description_url) else { return .None }
+    let tree = html.parse_html(xml)
+    let fallback: Option<str> = .None
+    for u in elements(tree, "url") {
+        let template = attr_or_empty(tree, u, "template")
+        if !template.contains("{searchTerms}") { continue }
+        let kind = std.text.ascii_lower_str(attr_or_empty(tree, u, "type").trim())
+        let method = std.text.ascii_lower_str(attr_or_empty(tree, u, "method").trim())
+        if !method.is_empty() && method != "get" { continue }
+        let .Some(resolved) = resolve_href(base, clean_opensearch(template)) else { continue }
+        // Resolving escapes the braces, so put the mark back as written.
+        let text = resolved.href().replace("%7BsearchTerms%7D", QUERY_MARK)
+        if kind == "text/html" { return .Some(text) }
+        if fallback.is_none() && kind.is_empty() { fallback = .Some(text) }
+    }
+    fallback
+}
+
+priv fn value_str(v: std.json.Value) -> Option<str> { if v is .Str { value } { .Some(value.clone()) } else { .None } }
+
+priv fn get_key(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    let .Object { keys, values } = v else { return .None }
+    for i in 0..keys.len() {
+        if keys[i] == key { return .Some(values[i].clone()) }
+    }
+    .None
+}
+
+/// The query's placeholder name in a SearchAction's `query-input`: `required name=search_term_string`.
+priv fn query_input_name(action: std.json.Value) -> str {
+    let raw = match get_key(action, "query-input") {
+        .Some(v) => match v {
+            .Str { value } => value.clone()
+            .Object { .. } => value_str(get_key(v, "valueName") ?? .Null) ?? ""
+            _ => ""
+        }
+        .None => ""
+    }
+    for part in std.text.split_whitespace(raw) {
+        if part.starts_with("name=") { return part[5..].clone() }
+    }
+    if raw.is_empty() || raw.contains(" ") { "search_term_string" } else { raw }
+}
+
+/// A SearchAction's URL template, with its placeholder as [[QUERY_MARK]].
+priv fn action_template(action: std.json.Value) -> Option<str> {
+    let target = get_key(action, "target") ?? .Null
+    let url = match target {
+        .Str { value } => value.clone()
+        .Object { .. } => value_str(get_key(target, "urlTemplate") ?? .Null) ?? ""
+        .List { items } => {
+            let found = ""
+            for i in 0..items.len() {
+                let t = match items[i] { .Str { value } => value.clone(), .Object { .. } => value_str(get_key(items[i], "urlTemplate") ?? .Null) ?? "", _ => "" }
+                if !t.is_empty() { found = t; break }
+            }
+            found
+        }
+        _ => ""
+    }
+    let mark = "{${query_input_name(action)}}"
+    if url.is_empty() || !url.contains(mark) { return .None }
+    .Some(url.replace(mark, QUERY_MARK))
+}
+
+priv fn is_search_action(v: std.json.Value) -> bool {
+    match get_key(v, "@type") {
+        .Some(t) => match t {
+            .Str { value } => value == "SearchAction" || value.ends_with("/SearchAction")
+            .List { items } => {
+                let yes = false
+                for i in 0..items.len() { if items[i] is .Str { value } && value == "SearchAction" { yes = true } }
+                yes
+            }
+            _ => false
+        }
+        .None => false
+    }
+}
+
+/// Every SearchAction template under `v`, depth first.
+priv fn collect_actions(v: std.json.Value, depth: u64, mut out: Vec<str>) {
+    if depth > 16 { return }
+    match v {
+        .List { items } => { for i in 0..items.len() { collect_actions(items[i], depth + 1, mut out) } }
+        .Object { keys, values } => {
+            if is_search_action(v) {
+                if action_template(v) is .Some(t) { out.push(t) }
+            }
+            for i in 0..keys.len() { collect_actions(values[i], depth + 1, mut out) }
+        }
+        _ => {}
+    }
+}
+
+/// The search URLs that the page's schema.org JSON-LD declares, resolved on the page.
+pub fn schema_search_templates(tree: dom.DomTree, page_url: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Ok(base) = try std.url.parse(page_url) else { return out }
+    for s in elements(tree, "script") {
+        if std.text.ascii_lower_str(attr_or_empty(tree, s, "type").trim()) != "application/ld+json" { continue }
+        let data = std.json.decode_value_bytes(std.bytes.of_str(text_of(tree, s)).view_of(), 128) catch { std.json.Bad { .. } => continue }
+        let found: Vec<str> = []
+        collect_actions(data, 0, mut found)
+        for t in found {
+            let .Some(u) = resolve_href(base, t) else { continue }
+            let text = u.href().replace("%7BsearchTerms%7D", QUERY_MARK)
+            if text.contains(QUERY_MARK) && !out.contains(text) { out.push(text) }
+        }
+    }
+    out
+}
+
+/// The input elements of a form, in order.
+priv fn form_inputs(tree: dom.DomTree, form: dom.NodeId) -> Vec<dom.NodeId> {
+    let out: Vec<dom.NodeId> = []
+    let cur: Option<dom.NodeId> = tree.next_in_subtree(form, form)
+    while cur is .Some(id) {
+        if tree.node(id) is .Some(n) {
+            if n.is_html("input") { out.push(id) }
+        }
+        cur = tree.next_in_subtree(form, id)
+    }
+    out
+}
+
+/// Whether a form or one of its parents says it is the site's search.
+priv fn marked_search(tree: dom.DomTree, form: dom.NodeId) -> bool {
+    let cur: Option<dom.NodeId> = .Some(form)
+    let steps: u64 = 0
+    while cur is .Some(id) {
+        if steps > 3 { break }
+        if std.text.ascii_lower_str(attr_or_empty(tree, id, "role")) == "search" { return true }
+        if tree.node(id) is .Some(n) {
+            if n.is_html("search") { return true }
+        }
+        cur = parent_node(tree, id)
+        steps += 1
+    }
+    let marks = std.text.ascii_lower_str("${attr_or_empty(tree, form, "id")} ${attr_or_empty(tree, form, "class")} ${attr_or_empty(tree, form, "action")}")
+    marks.contains("search")
+}
+
+/// A GET form's search URL: its action with its hidden fields and the query field.
+priv fn form_template(tree: dom.DomTree, form: dom.NodeId, base: std.url.Url) -> Option<str> {
+    let method = std.text.ascii_lower_str(attr_or_empty(tree, form, "method").trim())
+    if !method.is_empty() && method != "get" { return .None }
+    let inputs = form_inputs(tree, form)
+    let query_field: Option<str> = .None
+    let hidden: Vec<(str, str)> = []
+    let text_fields: u64 = 0
+    for i in inputs {
+        let kind = std.text.ascii_lower_str(attr_or_empty(tree, i, "type").trim())
+        let name = attr_or_empty(tree, i, "name")
+        if kind == "password" || kind == "email" || kind == "file" { return .None }
+        if name.is_empty() { continue }
+        if kind == "hidden" {
+            hidden.push((name.clone(), attr_or_empty(tree, i, "value")))
+            continue
+        }
+        let texty = kind.is_empty() || kind == "text" || kind == "search"
+        if !texty { continue }
+        text_fields += 1
+        let lower = std.text.ascii_lower_str(name)
+        if query_field.is_none() && (kind == "search" || QUERY_NAMES.any({ q => q == lower })) { query_field = .Some(name.clone()) }
+    }
+    // A form with one text box that calls itself a search uses that box.
+    if query_field.is_none() && text_fields == 1 && marked_search(tree, form) {
+        for i in inputs {
+            let kind = std.text.ascii_lower_str(attr_or_empty(tree, i, "type").trim())
+            let name = attr_or_empty(tree, i, "name")
+            if !name.is_empty() && (kind.is_empty() || kind == "text") { query_field = .Some(name.clone()) }
+        }
+    }
+    let .Some(field) = query_field else { return .None }
+    let action = attr_or_empty(tree, form, "action")
+    let target: Option<std.url.Url> = if action.trim().is_empty() { .Some(base.clone()) } else { resolve_href(base, action) }
+    let .Some(t) = target else { return .None }
+    let url = "${t.scheme}://${t.host}"
+    if t.port is .Some(p) { url.push(":$p") }
+    url.push(if t.path.is_empty() { "/" } else { t.path.clone() })
+    let sep = "?"
+    for h in hidden {
+        url.push(sep)
+        std.url.encode_component(mut url, h.0)
+        url.push("=")
+        std.url.encode_component(mut url, h.1)
+        sep = "&"
+    }
+    url.push(sep)
+    std.url.encode_component(mut url, field)
+    url.push("=$QUERY_MARK")
+    .Some(url)
+}
+
+/// The search URLs of the page's GET search forms, best first: forms marked as search lead.
+pub fn form_search_templates(tree: dom.DomTree, page_url: str) -> Vec<str> {
+    let marked: Vec<str> = []
+    let others: Vec<str> = []
+    let .Ok(base) = try std.url.parse(page_url) else { return marked }
+    for f in elements(tree, "form") {
+        let .Some(t) = form_template(tree, f, base) else { continue }
+        if marked.contains(t) || others.contains(t) { continue }
+        if marked_search(tree, f) { marked.push(t) } else { others.push(t) }
+    }
+    for t in others { marked.push(t.clone()) }
+    marked
+}
+
+/// The search path a platform uses on every site, for a detected technology.
+pub fn platform_search_path(technology: str) -> Option<str> {
+    match technology {
+        "WordPress" => .Some("/?s=$QUERY_MARK")
+        "Shopify" => .Some("/search?q=$QUERY_MARK")
+        "Drupal" => .Some("/search/node?keys=$QUERY_MARK")
+        "Joomla" => .Some("/index.php?option=com_search&searchword=$QUERY_MARK")
+        "Webflow" => .Some("/search?query=$QUERY_MARK")
+        _ => .None
+    }
+}
+
+priv fn add_candidate(mut out: Vec<SearchCandidate>, source: str, template: str) {
+    for c in out {
+        if c.template == template { return }
+    }
+    out.push(SearchCandidate { source: source.clone(), template: template.clone() })
+}
+
+/// The ways to search the site, best first: OpenSearch, schema.org SearchAction, search forms,
+/// then the platform's usual path. `opensearch_xml` is the fetched description, if any.
+pub fn search_candidates(tree: dom.DomTree, page_url: str, technology: Option<str>, opensearch_xml: Option<str>, opensearch_url: Option<str>) -> Vec<SearchCandidate> {
+    let out: Vec<SearchCandidate> = []
+    if opensearch_xml is .Some(xml) && opensearch_url is .Some(at) {
+        if opensearch_template(xml, at) is .Some(t) { add_candidate(mut out, "opensearch", t) }
+    }
+    for t in schema_search_templates(tree, page_url) { add_candidate(mut out, "schema_org", t) }
+    for t in form_search_templates(tree, page_url) { add_candidate(mut out, "form", t) }
+    if technology is .Some(name) {
+        if platform_search_path(name) is .Some(path) {
+            if (try std.url.parse(page_url)) is .Ok(base) {
+                if resolve_href(base, path) is .Some(u) { add_candidate(mut out, "platform", u.href().replace("%7BsearchTerms%7D", QUERY_MARK)) }
+            }
+        }
+    }
+    out
+}
+
+/// The template with the query in place of [[QUERY_MARK]], escaped for a URL.
+pub fn fill_search(template: str, query: str) -> str {
+    let escaped = ""
+    std.url.encode_component(mut escaped, query)
+    template.replace(QUERY_MARK, escaped)
+}
+
+/// Whether the node sits inside site navigation.
+priv fn in_navigation(tree: dom.DomTree, id: dom.NodeId, stop: dom.NodeId) -> bool {
+    let cur = parent_node(tree, id)
+    while cur is .Some(p) {
+        if p == stop { return false }
+        if tree.node(p) is .Some(n) {
+            for tag in NAV_TAGS { if n.is_html(tag) { return true } }
+        }
+        let role = std.text.ascii_lower_str(attr_or_empty(tree, p, "role"))
+        if role == "navigation" || role == "banner" || role == "contentinfo" || role == "search" { return true }
+        cur = parent_node(tree, p)
+    }
+    false
+}
+
+priv fn collapse(text: str) -> str { std.text.join(std.text.split_whitespace(text), " ") }
+
+/// Class names and ids that mark a list of search results, such as MediaWiki's
+/// `mw-search-results`. Only plural forms: a single result's class would narrow to one result.
+priv const RESULT_LIST_MARKS: [str; 4] = ["search-results", "searchresults", "search_results", "results"]
+
+/// Class names that mark one result or listing.
+priv const ITEM_MARKS: [str; 6] = ["result", "item", "product", "card", "hit", "entry"]
+
+/// Elements that usually hold one result.
+priv const ITEM_TAGS: [str; 4] = ["li", "article", "tr", "dd"]
+
+priv fn class_tokens(tree: dom.DomTree, id: dom.NodeId) -> Vec<str> {
+    std.text.split_whitespace(std.text.ascii_lower_str(attr_or_empty(tree, id, "class")))
+}
+
+/// Whether an element's class or id names a list of results.
+priv fn is_result_list(tree: dom.DomTree, id: dom.NodeId) -> bool {
+    let element_id = std.text.ascii_lower_str(attr_or_empty(tree, id, "id"))
+    for mark in RESULT_LIST_MARKS {
+        if element_id == mark || (mark != "results" && element_id.contains(mark)) { return true }
+        for t in class_tokens(tree, id) {
+            if t == mark || (mark != "results" && t.contains(mark)) { return true }
+        }
+    }
+    false
+}
+
+/// The nearest ancestor of a link, below `stop`, that looks like one result.
+priv fn result_item(tree: dom.DomTree, id: dom.NodeId, stop: dom.NodeId) -> Option<dom.NodeId> {
+    let cur = parent_node(tree, id)
+    while cur is .Some(p) {
+        if p == stop { return .None }
+        if tree.node(p) is .Some(n) {
+            for tag in ITEM_TAGS { if n.is_html(tag) { return .Some(p) } }
+        }
+        for t in class_tokens(tree, p) {
+            for mark in ITEM_MARKS { if t.contains(mark) { return .Some(p) } }
+        }
+        cur = parent_node(tree, p)
+    }
+    .None
+}
+
+priv fn is_below(tree: dom.DomTree, id: dom.NodeId, ancestor: dom.NodeId) -> bool {
+    let cur = parent_node(tree, id)
+    while cur is .Some(p) {
+        if p == ancestor { return true }
+        cur = parent_node(tree, p)
+    }
+    false
+}
+
+/// Candidate links that pass the site, navigation and text checks, with their nodes.
+priv fn candidate_links(tree: dom.DomTree, root: dom.NodeId, base: std.url.Url) -> Vec<(dom.NodeId, SearchHit)> {
+    let out: Vec<(dom.NodeId, SearchHit)> = []
+    let site = site_of(base.host)
+    let cur: Option<dom.NodeId> = tree.next_in_subtree(root, root)
+    while cur is .Some(id) {
+        cur = tree.next_in_subtree(root, id)
+        let .Some(n) = tree.node(id) else { continue }
+        if !n.is_html("a") { continue }
+        let href = attr_or_empty(tree, id, "href")
+        if href.trim().starts_with("#") { continue }
+        let .Some(u) = resolve_href(base, href) else { continue }
+        if site_of(u.host) != site { continue }
+        // Another page of these results, or the page itself.
+        if u.path == base.path && u.host == base.host { continue }
+        if in_navigation(tree, id, root) { continue }
+        let title = collapse(visible_text_below(tree, id))
+        if char_len(title) < 3 { continue }
+        if NAV_WORDS.any({ w => w == std.text.ascii_lower_str(title) }) { continue }
+        let address = u.href()
+        let clean = match try address.find("#") { .Ok(at) => address[..at].clone(), .Err(_) => address.clone() }
+        out.push((id, SearchHit { title, url: clean }))
+    }
+    out
+}
+
+/// The links that belong to the results: those in a marked result list when the page has one
+/// holding links, otherwise those in the largest run of sibling result items (list entries,
+/// articles, `.result` blocks) when there are at least two. Prose links, page notices and
+/// toolbars around the results fall away.
+priv fn keep_result_region(tree: dom.DomTree, root: dom.NodeId, links: Vec<(dom.NodeId, SearchHit)>) -> Vec<(dom.NodeId, SearchHit)> {
+    if links.is_empty() { return links.clone() }
+    let cur: Option<dom.NodeId> = .Some(root)
+    while cur is .Some(id) {
+        if id != root && is_result_list(tree, id) {
+            let inside = links.filter { l => is_below(tree, l.0, id) }
+            if !inside.is_empty() { return inside }
+        }
+        cur = tree.next_in_subtree(root, id)
+    }
+    // Group the links' result items by the element holding them.
+    let keys: Vec<Option<dom.NodeId>> = []
+    let holders: Vec<dom.NodeId> = []
+    let counts: Vec<u64> = []
+    let seen_items: Vec<dom.NodeId> = []
+    for l in links {
+        let item = result_item(tree, l.0, root)
+        let holder: Option<dom.NodeId> = match item { .Some(i) => parent_node(tree, i), .None => .None }
+        keys.push(holder)
+        let .Some(i) = item else { continue }
+        let .Some(h) = holder else { continue }
+        if seen_items.contains(i) { continue }
+        seen_items.push(i)
+        let found = false
+        for k in 0..holders.len() {
+            if holders[k] == h { counts[k] += 1; found = true }
+        }
+        if !found { holders.push(h); counts.push(1) }
+    }
+    let best: Option<dom.NodeId> = .None
+    let best_count: u64 = 1
+    for k in 0..holders.len() {
+        if counts[k] > best_count { best = .Some(holders[k]); best_count = counts[k] }
+    }
+    let .Some(b) = best else { return links.clone() }
+    let kept: Vec<(dom.NodeId, SearchHit)> = []
+    for i in 0..links.len() {
+        if keys[i] is .Some(h) && h == b { kept.push(links[i].clone()) }
+    }
+    kept
+}
+
+/// The result links on a search result page: links on the same site, outside navigation, with
+/// text, in the results region (see [[keep_result_region]]), each once, at most [[MAX_HITS]]. A
+/// `<main>` element, when the page has one, holds them.
+pub fn search_results(tree: dom.DomTree, page_url: str) -> Vec<SearchHit> {
+    let hits: Vec<SearchHit> = []
+    let .Ok(base) = try std.url.parse(page_url) else { return hits }
+    let root = first_element(tree, "main") ?? (first_element(tree, "body") ?? tree.document())
+    for l in keep_result_region(tree, root, candidate_links(tree, root, base)) {
+        if hits.any({ h => h.url == l.1.url }) { continue }
+        hits.push(l.1.clone())
+        if hits.len() == MAX_HITS { break }
+    }
+    hits
+}
+
+/// The search section from the requests made, in order. The first request with results wins;
+/// a page that answered without results comes next, then a block, then a failure.
+pub fn search_outcome(query: str, attempts: Vec<SearchAttempt>, results: Vec<Vec<SearchHit>>, js: Vec<Option<bool>>) -> SearchInfo {
+    let info = search_info(query, SEARCH_NOT_FOUND, .None)
+    info.tried = attempts.clone()
+    if attempts.is_empty() {
+        info.error = .Some("no search form, OpenSearch description, schema.org SearchAction or known platform search was found")
+        return info
+    }
+    let pick: Option<u64> = .None
+    for i in 0..attempts.len() {
+        if attempts[i].hits > 0 && pick.is_none() { pick = .Some(i) }
+    }
+    let outcome = SEARCH_OK
+    if pick.is_none() {
+        outcome = SEARCH_NO_RESULTS
+        for i in 0..attempts.len() {
+            if pick.is_none() && attempts[i].status >= 200 && attempts[i].status < 300 && !attempts[i].blocked { pick = .Some(i) }
+        }
+    }
+    if pick.is_none() {
+        outcome = SEARCH_BLOCKED
+        for i in 0..attempts.len() { if pick.is_none() && attempts[i].blocked { pick = .Some(i) } }
+    }
+    if pick.is_none() { outcome = SEARCH_FAILED; pick = .Some(attempts.len() - 1) }
+    let .Some(p) = pick else { return info }
+    let a = attempts[p]
+    info.outcome = outcome.clone()
+    info.source = .Some(a.source.clone())
+    info.search_url = .Some(a.url.clone())
+    info.status = if a.status == 0 { .None } else { .Some(a.status) }
+    if p < results.len() { info.results = results[p].clone() }
+    if p < js.len() { info.js_required = js[p] }
+    info.error = match outcome {
+        "blocked" => .Some("the site blocked the search request")
+        "failed" => .Some((a.error ?? "the search request failed").clone())
+        _ => .None
+    }
+    info
+}

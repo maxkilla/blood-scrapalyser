@@ -41,35 +41,35 @@ jobs:
       - name: The tag matches the version the binary prints
         run: |
           want="${GITHUB_REF_NAME#v}"
-          have=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' apps/scrapalyser/options.blood)
+          have=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' apps/sitescry/options.blood)
           [ "$want" = "$have" ] || { echo "tag $GITHUB_REF_NAME but VERSION is $have"; exit 1; }
 
-      - name: The built-in Chrome helper matches scrapalyser-browser.py
+      - name: The built-in Chrome helper matches sitescry-browser.py
         run: python3 -I tools/embed-browser-helper.py --check
       - run: blood check
-      - run: blood test pkg/scrapalyser pkg/suffix pkg/dump pkg/mcp apps/scrapalyser
-      - run: blood build scrapapp.main -o /tmp/scrapalyser
+      - run: blood test pkg/sitescry pkg/suffix pkg/dump pkg/mcp apps/sitescry
+      - run: blood build sitescryapp.main -o /tmp/sitescry
       - name: The macOS binary needs no Homebrew library
         if: runner.os == 'macOS'
         run: |
-          otool -L /tmp/scrapalyser
-          if otool -L /tmp/scrapalyser | grep -Eiq "homebrew|openssl|libssl|libcrypto"; then exit 1; fi
+          otool -L /tmp/sitescry
+          if otool -L /tmp/sitescry | grep -Eiq "homebrew|openssl|libssl|libcrypto"; then exit 1; fi
       - name: Integration test against a local site
-        run: sh apps/scrapalyser/testdata/integration.sh
+        run: sh apps/sitescry/testdata/integration.sh
         env:
-          SCRAPALYSER_BIN: /tmp/scrapalyser
+          SITESCRY_BIN: /tmp/sitescry
 
       - name: Package
         run: |
           dir=$(mktemp -d)
-          name="scrapalyser-$GITHUB_REF_NAME-${{ matrix.target }}.tar.gz"
-          cp /tmp/scrapalyser README.md CHANGELOG.md LICENSE LICENSE-vein NOTICE-vein "$dir"/
+          name="sitescry-$GITHUB_REF_NAME-${{ matrix.target }}.tar.gz"
+          cp /tmp/sitescry README.md CHANGELOG.md LICENSE LICENSE-vein NOTICE-vein "$dir"/
           tar -C "$dir" -czf "/tmp/$name" .
           (cd /tmp && shasum -a 256 "$name" > "$name.sha256")
       - uses: actions/upload-artifact@v5
         with:
           name: release-${{ matrix.target }}
-          path: /tmp/scrapalyser-${{ github.ref_name }}-${{ matrix.target }}.tar.gz*
+          path: /tmp/sitescry-${{ github.ref_name }}-${{ matrix.target }}.tar.gz*
           if-no-files-found: error
 
   draft:
@@ -87,4 +87,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           notes=$(awk -v v="## $GITHUB_REF_NAME" '$0==v{p=1;next} /^## /{p=0} p' CHANGELOG.md)
-          gh release create "$GITHUB_REF_NAME" --draft --title "scrapalyser $GITHUB_REF_NAME" --notes "$notes" /tmp/release/*
+          gh release create "$GITHUB_REF_NAME" --draft --title "sitescry $GITHUB_REF_NAME" --notes "$notes" /tmp/release/*

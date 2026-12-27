@@ -1,0 +1,83 @@
+/// --repeat: one scan is one IP at one moment. Scanning again shows whether the site's answer holds,
+/// or whether it judges each request (its IP, its client, its timing) on its own.
+namespace sitescry
+
+/// What the repeated scans of one URL had in common.
+@derive(std.Json)
+pub struct RepeatInfo {
+    /// Scans of the page, the report's own included.
+    pub runs: u64
+    /// How many of them were blocked.
+    pub blocked: u64
+    /// Each scan's status, in order; 0 for one that failed.
+    pub statuses: Vec<u16>
+    /// Each scan's verdict strategy, in order; "failed" for one that got no answer.
+    pub strategies: Vec<str>
+    /// Every scan came to the same strategy.
+    pub stable: bool
+}
+
+/// One scan's outcome, for a run that got an answer.
+pub struct RunOutcome { pub status: u16, pub blocked: bool, pub strategy: str }
+
+/// The outcome of a run that got no answer.
+pub fn failed_run() -> RunOutcome { RunOutcome { status: 0, blocked: false, strategy: "failed" } }
+
+pub fn run_outcome(r: Report) -> RunOutcome {
+    RunOutcome { status: r.status, blocked: r.blocked, strategy: match r.verdict { .Some(v) => v.strategy.clone(), .None => "" } }
+}
+
+pub fn repeat_info(runs: Vec<RunOutcome>) -> RepeatInfo {
+    let strategies: Vec<str> = [o.strategy.clone() for o in runs]
+    let stable = strategies.all({ s => s == strategies[0] })
+    RepeatInfo {
+        runs: runs.len(), blocked: runs.count({ o => o.blocked })
+        statuses: [o.status for o in runs], strategies, stable
+    }
+}
+
+/// "blocked 2/3, verdict unstable (static_fetch, residential_ip, residential_ip)".
+pub fn repeat_line(info: RepeatInfo) -> str {
+    let state = if info.stable { "verdict stable" } else { "verdict unstable (${std.text.join(info.strategies, ", ")})" }
+    "${info.runs} scans, blocked ${info.blocked}/${info.runs}, $state"
+}
+
+/// The report with what the repeated scans showed. An unstable answer leads the verdict: the
+/// report's own scan was one draw, not the rule. A page blocked some of the time needs requests
+/// spread over IPs, whatever the first scan said.
+pub fn with_repeats(r: Report, info: RepeatInfo) -> Report {
+    let out = r.clone()
+    out.repeat = .Some(info.clone())
+    let .Some(v) = out.verdict else { return out }
+    let reasons: Vec<str> = []
+    let strategy = v.strategy.clone()
+    if !info.stable {
+        let how = if info.blocked > 0 && info.blocked < info.runs {
+            "blocked in ${info.blocked} of ${info.runs} scans"
+        } else {
+            "the verdict changed across ${info.runs} scans (${std.text.join(info.strategies, ", ")})"
+        }
+        reasons.push("$how: the site judges requests one by one, so one scan proves little")
+        if info.blocked > 0 && info.blocked < info.runs && strategy != STRATEGY_BLOCKED { strategy = STRATEGY_RESIDENTIAL }
+    } else if info.runs > 1 {
+        reasons.push("the same in all ${info.runs} scans")
+    }
+    for x in v.reasons { reasons.push(x.clone()) }
+    out.verdict = .Some(Verdict { strategy, reasons })
+    out
+}
+
+/// One scan's outcome from its page alone, without robots.txt, sitemaps or platform probes: what
+/// the repeated scans ask for, so the first scan is compared with them like for like.
+pub fn page_outcome(input: ScanInput) -> RunOutcome {
+    let page = input.clone()
+    page.robots = .None
+    page.sitemap_candidates = []
+    page.sitemaps = []
+    page.sitemap_declared_count = 0
+    page.sitemap_children = []
+    page.sitemap_child_parents = []
+    page.platform_pages = []
+    page.side_rate_limited = false
+    run_outcome(scan(page))
+}

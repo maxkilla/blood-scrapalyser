@@ -1,0 +1,36 @@
+namespace sitescry
+
+priv fn lw(status: u16, requested: str, final_url: str, page: str) -> LoginWallInfo {
+    detect_login_wall(status, requested, final_url, html.parse_html(page))
+}
+
+test "401 is a login wall" {
+    let r = lw(401, "https://a.test/x", "https://a.test/x", "<p>no</p>")
+    assert r.detected && r.kind is .Some("http_401") && r.login_available
+}
+
+test "a redirect to a login path" {
+    let r = lw(200, "https://a.test/account/orders", "https://a.test/login?next=/x", "<p>hi</p>")
+    assert r.kind is .Some("redirect")
+    // Scanning a login page is not a redirect to one.
+    assert lw(200, "https://a.test/login", "https://a.test/login", "<p>hi</p>").kind is .None
+    // "/author" is not "/auth".
+    assert lw(200, "https://a.test/", "https://a.test/author/bob", "<p>hi</p>").kind is .None
+}
+
+test "a bare login form" {
+    let r = lw(200, "https://a.test/", "https://a.test/", "<form><input name=u><input type=password></form>")
+    assert r.kind is .Some("form") && r.login_available
+    let long = "<p>${std.text.repeat("words here ", 300)}</p><input type=password>"
+    let r2 = lw(200, "https://a.test/", "https://a.test/", long)
+    assert !r2.detected && r2.login_available
+}
+
+test "login links and oauth scripts make a login available" {
+    assert lw(200, "https://a.test/", "https://a.test/", "<a href=/l>Sign in</a>").login_available
+    assert lw(200, "https://a.test/", "https://a.test/", "<button>Se connecter</button>").login_available
+    assert lw(200, "https://a.test/", "https://a.test/", "<script src=\"https://accounts.google.com/gsi/client\"></script>").login_available
+    let para = "<a>${std.text.repeat("long text ", 10)} sign in</a>"
+    assert !lw(200, "https://a.test/", "https://a.test/", para).login_available
+    assert !lw(200, "https://a.test/", "https://a.test/", "<p>hello</p>").login_available
+}

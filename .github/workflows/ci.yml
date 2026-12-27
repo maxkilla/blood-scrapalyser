@@ -22,21 +22,21 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - run: blood --version
-      - name: The built-in Chrome helper matches scrapalyser-browser.py
+      - name: The built-in Chrome helper matches sitescry-browser.py
         run: python3 -I tools/embed-browser-helper.py --check
       - run: blood check
-      - run: blood lint pkg/scrapalyser pkg/suffix pkg/dump pkg/mcp apps/scrapalyser
-      - run: blood test pkg/scrapalyser pkg/suffix pkg/dump pkg/mcp apps/scrapalyser
-      - run: blood build scrapapp.main -o /tmp/scrapalyser
+      - run: blood lint pkg/sitescry pkg/suffix pkg/dump pkg/mcp apps/sitescry
+      - run: blood test pkg/sitescry pkg/suffix pkg/dump pkg/mcp apps/sitescry
+      - run: blood build sitescryapp.main -o /tmp/sitescry
       - name: Integration test against a local site
-        run: sh apps/scrapalyser/testdata/integration.sh
+        run: sh apps/sitescry/testdata/integration.sh
         env:
-          SCRAPALYSER_BIN: /tmp/scrapalyser
+          SITESCRY_BIN: /tmp/sitescry
       - name: Save the Linux binary
         uses: actions/upload-artifact@v5
         with:
-          name: scrapalyser-linux-x64
-          path: /tmp/scrapalyser
+          name: sitescry-linux-x64
+          path: /tmp/sitescry
           if-no-files-found: error
 
   # Apple silicon. Blood cannot cross-compile this from Linux (pkg/wire's C shim needs the macOS
@@ -66,26 +66,26 @@ jobs:
           ls -l /opt/homebrew/lib/libssl* /opt/homebrew/lib/libcrypto* /opt/homebrew/include/openssl/ssl.h
 
       - run: blood --version
-      - run: blood test pkg/scrapalyser pkg/suffix pkg/dump pkg/mcp apps/scrapalyser
-      - run: blood build scrapapp.main -o /tmp/scrapalyser
+      - run: blood test pkg/sitescry pkg/suffix pkg/dump pkg/mcp apps/sitescry
+      - run: blood build sitescryapp.main -o /tmp/sitescry
       - name: The binary needs no Homebrew library
         run: |
-          otool -L /tmp/scrapalyser
-          if otool -L /tmp/scrapalyser | grep -Eiq "homebrew|openssl|libssl|libcrypto"; then echo "linked to a Homebrew library"; exit 1; fi
-          /tmp/scrapalyser --version
+          otool -L /tmp/sitescry
+          if otool -L /tmp/sitescry | grep -Eiq "homebrew|openssl|libssl|libcrypto"; then echo "linked to a Homebrew library"; exit 1; fi
+          /tmp/sitescry --version
       - name: HTTPS with the system's certificates
-        run: /tmp/scrapalyser https://example.com/ --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['status']==200, d"
+        run: /tmp/sitescry https://example.com/ --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['status']==200, d"
       - name: Integration test against a local site
-        run: sh apps/scrapalyser/testdata/integration.sh
+        run: sh apps/sitescry/testdata/integration.sh
         env:
-          SCRAPALYSER_BIN: /tmp/scrapalyser
+          SITESCRY_BIN: /tmp/sitescry
       - name: Put the Chrome helper next to the binary
-        run: cp apps/scrapalyser/scrapalyser-browser.py /tmp/scrapalyser-browser.py
+        run: cp apps/sitescry/sitescry-browser.py /tmp/sitescry-browser.py
       - name: Save the macOS binary
         uses: actions/upload-artifact@v5
         with:
-          name: scrapalyser-macos-arm64
+          name: sitescry-macos-arm64
           path: |
-            /tmp/scrapalyser
-            /tmp/scrapalyser-browser.py
+            /tmp/sitescry
+            /tmp/sitescry-browser.py
           if-no-files-found: error

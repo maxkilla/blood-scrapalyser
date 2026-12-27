@@ -1,0 +1,54 @@
+/// Ported from upstream `tests/test_detectors.py`.
+namespace sitescry
+
+priv fn embedded(page: str) -> EmbeddedDataInfo { detect_embedded_data(html.parse_html(page)) }
+
+priv fn source_named(info: EmbeddedDataInfo, prefix: str) -> Option<Source> {
+    for s in info.sources {
+        if s.kind.starts_with(prefix) { return .Some(s.clone()) }
+    }
+    .None
+}
+
+test "next data and json-ld" {
+    let r = embedded("<script type=\"application/ld+json\">{\"@type\": \"Product\", \"name\": \"Shoe\"}</script><script id=\"__NEXT_DATA__\" type=\"application/json\">{\"props\": {}}</script>")
+    assert r.detected
+    assert source_named(r, "Next.js (__NEXT_DATA__)") is .Some(_)
+    let .Some(ld) = source_named(r, "JSON-LD") else { fail std.NotFound {} }
+    assert ld.schema_types == .Some(["Product"])
+    assert ld.selector == "script[type=\"application/ld+json\"]"
+}
+
+test "window state and graph json-ld" {
+    let r = embedded("<script>window.__INITIAL_STATE__ = {\"items\": []};</script><script type=\"application/ld+json\">{\"@graph\": [{\"@type\": \"WebSite\"}, {\"@type\": [\"Organization\"]}]}</script>")
+    assert r.sources.any({ s => s.selector == "window.__INITIAL_STATE__" })
+    let .Some(ld) = source_named(r, "JSON-LD") else { fail std.NotFound {} }
+    assert ld.schema_types == .Some(["WebSite", "Organization"])
+}
+
+test "next app router chunks are added up" {
+    let r = embedded("<script>self.__next_f.push([1,\"aaaa\"])</script><script>self.__next_f.push([1,\"bbbb\"])</script>")
+    assert r.sources.len() == 1 && r.sources[0].selector == "self.__next_f"
+    assert r.sources[0].size == 2 * "self.__next_f.push([1,\"aaaa\"])".len()
+}
+
+test "no embedded data" {
+    let r = embedded("<p>hello</p><script>console.log(1)</script>")
+    assert !r.detected && r.sources.is_empty()
+}
+
+test "broken json-ld does not crash" {
+    let r = embedded("<script type=\"application/ld+json\">{not json</script>")
+    assert r.detected && r.sources[0].schema_types == .Some([])
+}
+
+test "large application/json blobs count, small ones do not" {
+    let big = "{\"a\":\"${std.text.repeat("x", 1200)}\"}"
+    let r = embedded("<script type=\"application/json\" id=\"cfg\">$big</script><script type=\"application/json\">{}</script>")
+    assert r.sources.len() == 1 && r.sources[0].kind == "JSON in script#cfg" && r.sources[0].selector == "script#cfg"
+}
+
+test "the same source type is reported once" {
+    let r = embedded("<script id=\"ng-state\">{}</script><script id=\"serverApp-state\">{}</script>")
+    assert r.sources.len() == 1 && r.sources[0].selector == "script#ng-state"
+}
