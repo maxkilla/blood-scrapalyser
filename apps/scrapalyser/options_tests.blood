@@ -169,3 +169,21 @@ test "a search page that robots.txt disallows is refused only when asked" {
     assert robots_refusal(robots, "https://a.test/find?q=x") is .None
     assert robots_refusal(.None, "https://a.test/search?q=x") is .None
 }
+
+test "engines and screenshots" {
+    assert run_of(["https://a.test"])?.engine is .Static
+    assert run_of(["https://a.test", "--try-browser"])?.engine is .Auto
+    assert run_of(["https://a.test", "--engine", "browser", "--screenshot", "shot.png"])?.screenshot is .Some("shot.png")
+    assert run_of(["https://a.test", "--engine=auto", "--allow-private-network"])?.engine is .Auto
+    assert run_of(["fetch", "https://a.test", "--browser", "--screenshot", "s.png"])?.screenshot is .Some("s.png")
+    assert refused(["https://a.test", "--engine", "chrome"])
+    assert refused(["https://a.test", "--screenshot", "s.png"])
+    assert refused(["https://a.test", "https://b.test", "--try-browser", "--screenshot", "s.png"])
+    assert refused(["https://a.test", "--try-browser", "--proxy", "http://p.test:8080"])
+    assert refused(["https://a.test", "--try-browser", "--cookie", "a=b"])
+    assert refused(["https://a.test", "--engine", "browser", "--user-agent", "X"])
+    assert refused(["fetch", "https://a.test", "--screenshot", "s.png"])
+    assert refused(["fetch", "https://a.test", "--try-browser"])
+    // $SCRAPALYSER_PROXY would send the plain fetch one way and Chrome another.
+    assert (try parse(["https://a.test", "--try-browser"], .Some("http://p.test:8080"), "UA")).is_err()
+}

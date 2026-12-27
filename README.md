@@ -155,6 +155,9 @@ From `USAGE`:
 | `--urls-from FILE` | Scan the URLs in FILE too, one a line (`#` starts a comment); `-` reads them from standard input |
 | `--ndjson` | One JSON report a line, printed as soon as each URL is done (in the order they finish) |
 | `--respect-robots` | With `--search` (and for `fetch`), ask for no page that robots.txt disallows |
+| `--engine ENGINE` | `static` (default): the plain fetch only; `auto`: Chrome too when the plain fetch is blocked or the page needs JavaScript; `browser`: Chrome every time |
+| `--try-browser` | Same as `--engine auto` |
+| `--screenshot FILE` | With Chrome, save a PNG of its window (one URL) |
 | `--version` | Print the version |
 | `--help` | Print this help |
 
@@ -203,6 +206,27 @@ addresses through, so `--browser` takes no `--proxy`, cookies, `--user-agent` or
 /tmp/scrapalyser fetch https://app.example/catalogue --browser --markdown
 ```
 
+### Trying the page in Chrome during a scan
+
+`--try-browser` (`--engine auto`) opens the page in Chrome too when the plain fetch is blocked or
+the page needs JavaScript; `--engine browser` does it every time. Each try goes in the report, so
+the verdict says what happened instead of guessing: `attempts` in JSON, an `Engines:` line in
+text.
+
+```
+Strategy: needs JS rendering (Chrome loaded the page (200) where the plain fetch was refused (403): scrape it with a real browser; plain fetch: a JavaScript challenge by Cloudflare must run in a real browser before the page shows)
+Engines: static 403 (refused: js_challenge), browser 200 (passed)
+Observed API: GET /api/products (200, application/json); 3 calls to other sites
+```
+
+When Chrome is refused too, the verdict moves to `residential_ip` (or `blocked` for a captcha):
+from this IP even a real browser fails. While Chrome has the page, the XHR and fetch calls it
+makes are recorded in `observed_api`, the page's own site first; JSON endpoints there lead the
+verdict's last reason, since calling them directly may skip the browser. `--screenshot FILE`
+saves Chrome's window, the block page included. Chrome uses this machine's own network, so these
+take no `--proxy`, cookies or `--user-agent`; with `--allow-private-network`, the plain fetch may
+reach a private address but Chrome still opens only public HTTPS pages.
+
 ## MCP server (for agents)
 
 `scrapalyser mcp` serves the scanner to an agent over the Model Context Protocol, one JSON-RPC
@@ -212,7 +236,7 @@ before it spends a browser on a site. It takes `--proxy`, `--timeout`, `--user-a
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `scan` | `url`, optional `search` | The JSON report, ending in `verdict.strategy` with its reasons |
+| `scan` | `url`, optional `search`, `engine` (`static` by default, `auto`, `browser`) | The JSON report, ending in `verdict.strategy` with its reasons |
 | `search` | `url`, `query` | The site's own search results, with the page's verdict |
 | `fetch` | `url`, optional `format` (`markdown` by default, `text`, `content`, `links`, `json`, `accessibility`, `html`), `select`, `max_chars` (20000 by default, 0 for all) | The page without a browser |
 

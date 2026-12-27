@@ -44,6 +44,13 @@ Options:
   --ndjson                  print each report as one line of JSON as soon as its URL is
                             done, in the order they finish
   --respect-robots          with --search, skip a search page that robots.txt disallows
+  --engine ENGINE           static (default): the plain fetch only; auto: open the page in
+                            Chrome as well when the plain fetch is blocked or the page needs
+                            JavaScript; browser: open it in Chrome every time. Each try is
+                            in the report, and Chrome's result decides the verdict. Chrome
+                            needs Python 3.11+, Playwright for Python and Google Chrome
+  --try-browser             same as --engine auto
+  --screenshot FILE         with Chrome, save a PNG of its window to FILE (one URL)
   --version                 print the version
   --help                    print this help
 
@@ -62,6 +69,7 @@ Page options, for fetch and parse:
                             that need JavaScript. Needs Python 3.11+, Playwright for Python
                             and Chrome
   --show-browser            like --browser, in a window, to pass a verification by hand
+  --screenshot FILE         with --browser, also save a PNG of Chrome's window to FILE
   --respect-robots          fetch only: refuse a page that robots.txt disallows
   fetch also takes --proxy, --timeout, --user-agent, --cookie, --cookies and
   --allow-private-network.
@@ -76,6 +84,17 @@ Exit status: 0 on success, 1 on failure, 2 for a command line error, 3 when
 /// What the command does with its URLs.
 @derive(Copy, Eq)
 pub enum Mode { Scan, Fetch, Parse, Mcp }
+
+/// Which engines a scan tries the page with.
+@derive(Copy, Eq)
+pub enum Engine {
+    /// The plain fetch only.
+    Static
+    /// Chrome too, when the plain fetch is blocked or the page needs JavaScript.
+    Auto
+    /// Chrome too, every time.
+    Browser
+}
 
 pub struct Options {
     pub mode: Mode = .Scan
@@ -112,6 +131,12 @@ pub struct Options {
     pub ndjson: bool = false
     /// fetch and --search ask for no page that robots.txt disallows.
     pub respect_robots: bool = false
+    /// A scan's engines.
+    pub engine: Engine = .Static
+    /// Where Chrome saves a PNG of its window.
+    pub screenshot: Option<str> = .None
+    /// The Chrome helper to run in place of the built-in one, from $SCRAPALYSER_BROWSER_HELPER.
+    pub helper: Option<str> = .None
 }
 
 /// The exit status for a blocked page under --fail-if-blocked.
@@ -131,7 +156,7 @@ priv fn usage(message: str) -> UsageError { UsageError { message: message.clone(
 /// Options that take a value.
 priv fn takes_value(flag: str) -> bool {
     flag == "--proxy" || flag == "--timeout" || flag == "--workers" || flag == "--cookie" || flag == "--cookies" || flag == "--save" || flag == "--save-dir" || flag == "--user-agent" || flag == "--search"
-        || flag == "--urls-from" || flag == "--dump" || flag == "--select" || flag == "--require" || flag == "--output"
+        || flag == "--urls-from" || flag == "--engine" || flag == "--screenshot" || flag == "--dump" || flag == "--select" || flag == "--require" || flag == "--output"
 }
 
 /// Options that only fetch and parse take, and those that only a scan takes.
@@ -140,6 +165,7 @@ priv fn page_only(flag: str) -> bool {
 }
 priv fn scan_only(flag: str) -> bool {
     flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers" || flag == "--fail-if-blocked" || flag == "--urls-from" || flag == "--ndjson"
+        || flag == "--engine" || flag == "--try-browser"
 }
 
 /// The options the MCP server takes: those that shape every request.
@@ -217,6 +243,14 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                 "--urls-from" => { if v.is_empty() { fail usage("--urls-from needs a file, or - for standard input") }; o.urls_from = .Some(v.clone()) }
                 "--ndjson" => { o.ndjson = true; o.json = true }
                 "--respect-robots" => o.respect_robots = true
+                "--try-browser" => o.engine = .Auto
+                "--engine" => o.engine = match v.trim() {
+                    "static" => .Static
+                    "auto" => .Auto
+                    "browser" => .Browser
+                    _ => fail usage("--engine takes auto, static or browser")
+                }
+                "--screenshot" => { if v.is_empty() { fail usage("--screenshot needs a file") }; o.screenshot = .Some(v.clone()) }
                 "--proxy" => o.proxy = .Some(v)
                 "--save" => o.save = .Some(v)
                 "--save-dir" => o.save_dir = .Some(v)
@@ -265,7 +299,15 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
             }
         }
         if o.urls[0] == "-" { fail usage("give the page's URL; parse reads the HTML from standard input") }
+        if o.screenshot.is_some() && !o.browser { fail usage("--screenshot needs --browser: only Chrome draws the page") }
     }
+    if o.mode is .Scan && !(o.engine is .Static) {
+        // --allow-private-network stays for the plain fetch: Chrome opens public HTTPS pages only, and says so.
+        if !o.cookies.is_empty() || o.cookie_file.is_some() || o.user_agent != default_agent {
+            fail usage("Chrome uses its own network, so --engine auto or browser cannot use cookies or --user-agent")
+        }
+    }
+    if o.mode is .Scan && o.screenshot.is_some() && o.engine is .Static { fail usage("--screenshot needs Chrome: add --try-browser or --engine browser") }
     if o.save.is_some() && o.save_dir.is_some() { fail usage("--save and --save-dir cannot be used together") }
     // With --urls-from, main checks the counts once it has read the file.
     if o.urls_from.is_none() { check_save_counts(o)? }
@@ -274,6 +316,8 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
     }
     if o.proxy is .Some(p) {
         if (try wire.Proxy.parse(p)) is .Err(e) { fail usage("invalid proxy: ${e.reason}") }
+        // Chrome would come from this machine's own IP: its result would say nothing about the proxy's.
+        if o.mode is .Scan && !(o.engine is .Static) { fail usage("Chrome does not go through a proxy, so --engine auto or browser cannot use --proxy or $$SCRAPALYSER_PROXY") }
     }
     .Run(o)
 }
@@ -282,6 +326,7 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
 pub fn check_save_counts(o: Options) fails { UsageError } {
     if o.save.is_some() && o.urls.len() > 1 { fail usage("--save takes a single URL; use --save-dir for several") }
     if o.save_dir.is_some() && o.urls.len() == 1 { fail usage("--save-dir takes several URLs; use --save for one") }
+    if o.screenshot.is_some() && o.urls.len() > 1 { fail usage("--screenshot takes a single URL") }
 }
 
 /// The URLs in a --urls-from file: one a line, trimmed, without blank lines or # comments.
