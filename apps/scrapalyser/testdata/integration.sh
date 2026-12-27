@@ -274,9 +274,49 @@ class Proxy(BaseHTTPRequestHandler):
 
 ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Proxy).serve_forever()
 PY
+# A stand-in for a public site that answers with redirects into the private network, served as
+# an HTTP proxy so that the public address 1.1.1.1 needs no internet. Every request is logged:
+# a private address in the log means the client followed a redirect it should have refused.
+cat > "$proxydir/rproxy.py" <<'PY'
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+LOG = sys.argv[2]
+TO = {"/hop": "http://169.254.169.254/latest/meta-data/", "/hop6": "http://[::ffff:a9fe:a9fe]/latest/meta-data/",
+      "/hopname": "http://localtest.me/", "/robots.txt": "http://169.254.169.254/robots.txt",
+      "/robot.txt": "http://169.254.169.254/robot.txt",
+      "/sitemap.xml": "http://10.0.0.1/sitemap.xml"}
+class R(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        with open(LOG, "a") as f: f.write(self.path + "\n")
+        path = urlsplit(self.path).path
+        if path in TO:
+            self.send_response(302); self.send_header("Location", TO[path])
+            self.send_header("Content-Length", "0"); self.end_headers(); return
+        body = b"<html><body><h1>Public page</h1><p>Nothing to see.</p></body></html>"
+        self.send_response(200); self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+ThreadingHTTPServer(("127.0.0.1", 8797), R).serve_forever()
+PY
 python3 -I "$proxydir/proxy.py" 8799 & s3=$!
-trap 'kill $s1 $s2 $s3 $s4 $s5 2>/dev/null || true; rm -rf "$proxydir"' EXIT
+python3 -I "$proxydir/rproxy.py" 8797 "$proxydir/requests.log" & s6=$!
+trap 'kill $s1 $s2 $s3 $s4 $s5 $s6 2>/dev/null || true; rm -rf "$proxydir"' EXIT
 sleep 1
+
+# A public page that redirects to the cloud metadata address, plain or written as IPv6, is refused.
+for hop in hop hop6; do
+    set +e
+    out=$("$bin" --proxy http://127.0.0.1:8797 "http://1.1.1.1/$hop" 2>&1); code=$?
+    set -e
+    [ $code -ne 0 ] || fail "redirect to a private address followed ($hop): $out"
+    echo "$out" | grep -q "private network" || fail "redirect to a private address not refused as private ($hop): $out"
+done
+# robots.txt and the sitemaps redirect into the private network too: the scan goes on without them.
+out=$("$bin" --proxy http://127.0.0.1:8797 http://1.1.1.1/ 2>&1) || fail "public page through the redirecting site: $out"
+echo "$out" | grep -qx "robots.txt: not found (crawl-delay: none)" || fail "robots.txt redirect into the private network: $out"
+grep -q "/robots.txt" "$proxydir/requests.log" || fail "robots.txt was not asked for"
+if grep -Eq "169\.254|a9fe|10\.0\.0\.1" "$proxydir/requests.log"; then fail "a redirect into the private network was followed: $(cat "$proxydir/requests.log")"; fi
 
 set +e
 out=$("$bin" --proxy http://127.0.0.1:8799 http://localtest.me/ 2>&1); code=$?
@@ -294,5 +334,12 @@ out=$("$bin" http://localtest.me/ 2>&1); code=$?
 set -e
 [ $code -ne 0 ] || fail "localtest.me allowed without a proxy"
 echo "$out" | grep -q "private network" || fail "localtest.me not refused as private network: $out"
+
+# A redirect to a name that resolves to a private address is refused when the name is looked up.
+set +e
+out=$("$bin" --proxy http://127.0.0.1:8797 http://1.1.1.1/hopname 2>&1); code=$?
+set -e
+[ $code -ne 0 ] || fail "redirect to localtest.me followed: $out"
+echo "$out" | grep -q "private network" || fail "redirect to localtest.me not refused as private network: $out"
 
 echo "integration: ok"

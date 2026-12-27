@@ -7,6 +7,12 @@
   JSON API is tried, and when it answers the verdict is `platform_api` ("use the platform API"),
   naming the endpoint. Ghost and Squarespace are new technologies.
 
+### Security
+- Through an HTTP or `socks5h` proxy, a name that cannot be looked up locally is refused instead
+  of passed to the proxy, which might resolve it to an internal address.
+- Integration tests for redirects into the private network: a public page redirecting to the cloud
+  metadata address (plain or as IPv6), and robots.txt and sitemaps that do.
+
 ## v0.1.0
 
 The first release of the Blood port of scrapalyser.

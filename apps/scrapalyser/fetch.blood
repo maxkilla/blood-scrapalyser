@@ -48,8 +48,10 @@ pub fn proxy_resolves_remotely(scheme: str) -> bool {
     s == "http" || s == "https" || s == "socks4a" || s == "socks5h"
 }
 
-/// Local‑DNS SSRF check: resolve `host` with std.sys.Dns and refuse any forbidden address.
-/// Returns .Ok(()) if the host is OK, or .Fail fetch_error if any resolved address is private.
+/// Local‑DNS SSRF check: resolve `host` with std.sys.Dns and refuse any forbidden address, or a
+/// name that does not resolve here. The proxy looks the name up again, so a name whose answer
+/// changes between the two lookups is not caught: a proxy that resolves locally (socks5, socks4)
+/// leaves no such gap.
 /// Only runs when the proxy scheme resolves remotely (http, https, socks4a, socks5h).
 priv fn refuse_remote_resolved_target(o: Options, url: std.url.Url) -> () needs { std.sys.Dns } fails { FetchError } {
     if o.allow_private { return }
@@ -90,7 +92,9 @@ priv fn refuse_remote_resolved_target(o: Options, url: std.url.Url) -> () needs 
                 }
             }
         }
-        .None => { } // DNS lookup failed, do not refuse
+        // The proxy may resolve a name that this machine cannot, such as an internal one: refuse
+        // what cannot be checked.
+        .None => fail fetch_error("${url.host} cannot be looked up here to check that it is not on a private network. --allow-private-network allows that")
     }
 }
 
