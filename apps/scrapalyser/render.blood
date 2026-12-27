@@ -7,7 +7,7 @@ pub enum OutputItem {
 }
 
 @derive(std.Json)
-priv struct ErrorJson { url: str, error: str }
+priv struct ErrorJson { schema_version: u64 = scrapalyser.SCHEMA_VERSION, url: str, error: str }
 
 /// One result as text, without a trailing newline.
 pub fn item_text(item: OutputItem) -> str {
@@ -44,6 +44,9 @@ pub fn render_json(items: Vec<OutputItem>) -> str {
 
 /// One result as pretty JSON, without a trailing newline.
 pub fn item_json_pretty(item: OutputItem) -> str { pretty(item_json(item)) }
+
+/// One result as one line of JSON, for --ndjson.
+pub fn item_json_line(item: OutputItem) -> str { item_json(item) }
 
 /// `NNN_host.ext` for `--save-dir`: the 1-based index on 3 digits and the host with anything but
 /// `[A-Za-z0-9.-]` replaced, then `_2`, `_3`... when the name is taken.

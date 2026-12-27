@@ -134,3 +134,38 @@ test "chrome takes public https links without credentials" {
     assert browser_refusal("https://user:pw@shop.test/") is .Some(_)
     assert browser_refusal("not a url") is .Some(_)
 }
+
+test "urls from a file or standard input, and ndjson" {
+    let o = run_of(["--urls-from", "sites.txt", "--ndjson"])?
+    assert o.urls.is_empty() && o.urls_from is .Some("sites.txt") && o.ndjson && o.json
+    assert run_of(["https://a.test", "--urls-from=-"])?.urls_from is .Some("-")
+    // --save-dir with one URL waits until the file is read.
+    assert run_of(["https://a.test", "--urls-from", "more.txt", "--save-dir", "out"])?.save_dir is .Some("out")
+    assert refused(["fetch", "https://a.test", "--urls-from", "x"])
+    assert refused(["fetch", "https://a.test", "--ndjson"])
+    assert refused(["--urls-from"])
+}
+
+test "the urls in a list" {
+    assert urls_in("https://a.test\n\n  # a comment\n  https://b.test/x  \r\n#https://c.test\n") == ["https://a.test", "https://b.test/x"]
+    assert urls_in("").is_empty()
+}
+
+test "ndjson is one compact line per result" {
+    let line = item_json_line(.Error { url: "https://x.test/", message: "timeout exceeded" })
+    assert !line.contains("\n") && line.contains("\"error\":\"timeout exceeded\"")
+}
+
+test "respect robots is for scans and fetch" {
+    assert run_of(["https://a.test", "--search", "x", "--respect-robots"])?.respect_robots
+    assert run_of(["fetch", "https://a.test", "--respect-robots"])?.respect_robots
+    assert refused(["parse", "https://a.test", "--respect-robots"])
+    assert refused(["fetch", "https://a.test", "--browser", "--respect-robots"])
+}
+
+test "a search page that robots.txt disallows is refused only when asked" {
+    let robots: Option<scrapalyser.SidePage> = .Some(scrapalyser.SidePage { url: "https://a.test/robots.txt", status: 200, content_type: "text/plain", text: "User-agent: *\nDisallow: /search\n", gzip_ok: false })
+    assert robots_refusal(robots, "https://a.test/search?q=x") is .Some("robots.txt disallows /search?q=x (Disallow: /search), and --respect-robots is set")
+    assert robots_refusal(robots, "https://a.test/find?q=x") is .None
+    assert robots_refusal(.None, "https://a.test/search?q=x") is .None
+}

@@ -3,6 +3,10 @@ namespace scrapalyser
 
 pub const BLOCKED: str = "blocked by antibot"
 
+/// The JSON report's format. It goes up when a field is renamed or removed or changes meaning;
+/// a new field leaves it as it is.
+pub const SCHEMA_VERSION: u64 = 1
+
 @derive(std.Json)
 pub struct HeaderEntry { pub name: str, pub value: str }
 
@@ -75,11 +79,31 @@ pub struct SitemapInfo {
     pub declared_in_robots: u64
     /// Every sitemap request in order, with its status, so a miss says why.
     pub checked: Vec<SitemapCheck> = []
+    /// URLs in the first sitemap found or, for a sitemap index, in its first child.
+    pub url_count: Option<u64> = .None
+    /// False when the file was longer than scrapalyser reads: there are at least `url_count`.
+    pub url_count_complete: bool = false
+    /// For a sitemap index, how many sitemaps it lists.
+    pub sitemap_count: Option<u64> = .None
+    /// The newest `<lastmod>` in the first sitemap (and an index's first child), as written.
+    pub newest_lastmod: Option<str> = .None
+    /// Whether that is more than a year older than the scan: decoration rather than a crawl source.
+    pub stale: Option<bool> = .None
 }
 
 /// One redirect: the URL that answered, its status, and where it sent the client.
 @derive(std.Json)
-pub struct Redirect { pub url: str, pub status: u16, pub location: str }
+pub struct Redirect {
+    pub url: str
+    pub status: u16
+    pub location: str
+    /// "meta_refresh" for a page that sent the browser on with a meta refresh; null for HTTP.
+    pub via: Option<str> = .None
+}
+
+/// A 429 answered with a short Retry-After, waited out and asked again once.
+@derive(std.Json, Copy)
+pub struct Retry { pub status: u16, pub waited_ms: u64 }
 
 /// How long the page took. Never set by the detectors, only by the CLI that timed the requests.
 @derive(std.Json, Copy)
@@ -92,11 +116,18 @@ pub struct Timing {
 
 @derive(std.Json)
 pub struct Report {
+    /// See [[SCHEMA_VERSION]].
+    pub schema_version: u64 = SCHEMA_VERSION
     pub url: str
     /// Where the redirects ended.
     pub final_url: str = ""
     pub redirects: Vec<Redirect> = []
     pub timing: Option<Timing> = .None
+    /// The page answered 429 first, and was asked again after its Retry-After.
+    pub retry: Option<Retry> = .None
+    /// robots.txt or a sitemap answered 429, so scrapalyser stopped its own side requests: what
+    /// they would have found is missing.
+    pub side_rate_limited: bool = false
     pub scanned_at: str
     pub status: u16
     pub blocked: bool
@@ -107,6 +138,9 @@ pub struct Report {
     pub technology: Option<str>
     /// The platform's public API, when the technology has one, and whether it answered.
     pub platform_api: Option<PlatformApiInfo> = .None
+
+    /// The page sends the browser elsewhere itself: a slow meta refresh, or a JavaScript bounce.
+    pub client_redirect: Option<ClientRedirect> = .None
     pub js_required: Option<bool>
     pub api: Option<ApiInfo>
     pub embedded_data: Option<EmbeddedDataInfo>
@@ -140,6 +174,7 @@ pub struct ScanInput {
     pub final_url: str
     pub redirects: Vec<Redirect> = []
     pub timing: Option<Timing> = .None
+    pub retry: Option<Retry> = .None
     pub scanned_at: str
     pub status: u16
     /// Lowercased names, trimmed values, duplicates kept in order.
@@ -159,6 +194,8 @@ pub struct ScanInput {
     pub sitemap_child_parents: Vec<str> = []
     /// One answer per probe of `platform_plan`, in the same order.
     pub platform_pages: Vec<SidePage> = []
+    /// A robots.txt or sitemap request answered 429, and the CLI sent no more.
+    pub side_rate_limited: bool = false
 }
 
 /// The value of the first pair named `name`.

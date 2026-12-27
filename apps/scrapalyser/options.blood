@@ -39,6 +39,11 @@ Options:
   --allow-private-network   allow private and loopback addresses
   --fail-if-blocked         exit with status 3 when a page is blocked, so a pipeline can
                             check that a site can still be scraped
+  --urls-from FILE          scan the URLs in FILE too, one a line (# starts a comment); - reads
+                            them from standard input
+  --ndjson                  print each report as one line of JSON as soon as its URL is
+                            done, in the order they finish
+  --respect-robots          with --search, skip a search page that robots.txt disallows
   --version                 print the version
   --help                    print this help
 
@@ -54,9 +59,10 @@ Page options, for fetch and parse:
   --require CSS             fail before printing if no element matches
   --output FILE, -o FILE    write to FILE instead of standard output
   --browser                 fetch only: open the page in Chrome without a window, for pages
-                            that need JavaScript. Needs Python 3.11+, Playwright for Python,
-                            Chrome, and scrapalyser-browser.py next to scrapalyser
+                            that need JavaScript. Needs Python 3.11+, Playwright for Python
+                            and Chrome
   --show-browser            like --browser, in a window, to pass a verification by hand
+  --respect-robots          fetch only: refuse a page that robots.txt disallows
   fetch also takes --proxy, --timeout, --user-agent, --cookie, --cookies and
   --allow-private-network.
   JSON, Markdown and accessibility treat HTTP errors and antibot pages as failures; the other
@@ -100,6 +106,12 @@ pub struct Options {
     pub brought: Vec<(net.CookieInfo, bool)> = []
     /// Exit with [[EXIT_BLOCKED]] when a scanned page is blocked.
     pub fail_if_blocked: bool = false
+    /// --urls-from: a file of URLs, or "-" for standard input. main reads it into `urls`.
+    pub urls_from: Option<str> = .None
+    /// One JSON report a line, printed as each URL finishes.
+    pub ndjson: bool = false
+    /// fetch and --search ask for no page that robots.txt disallows.
+    pub respect_robots: bool = false
 }
 
 /// The exit status for a blocked page under --fail-if-blocked.
@@ -119,7 +131,7 @@ priv fn usage(message: str) -> UsageError { UsageError { message: message.clone(
 /// Options that take a value.
 priv fn takes_value(flag: str) -> bool {
     flag == "--proxy" || flag == "--timeout" || flag == "--workers" || flag == "--cookie" || flag == "--cookies" || flag == "--save" || flag == "--save-dir" || flag == "--user-agent" || flag == "--search"
-        || flag == "--dump" || flag == "--select" || flag == "--require" || flag == "--output"
+        || flag == "--urls-from" || flag == "--dump" || flag == "--select" || flag == "--require" || flag == "--output"
 }
 
 /// Options that only fetch and parse take, and those that only a scan takes.
@@ -127,7 +139,7 @@ priv fn page_only(flag: str) -> bool {
     flag == "--dump" || flag == "--markdown" || flag == "--accessibility" || flag == "--browser" || flag == "--show-browser" || flag == "--select" || flag == "--require" || flag == "--output"
 }
 priv fn scan_only(flag: str) -> bool {
-    flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers" || flag == "--fail-if-blocked"
+    flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers" || flag == "--fail-if-blocked" || flag == "--urls-from" || flag == "--ndjson"
 }
 
 /// The options the MCP server takes: those that shape every request.
@@ -202,6 +214,9 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                 "--output" => { if v.is_empty() { fail usage("--output needs a file") }; o.output = .Some(v.clone()) }
                 "--allow-private-network" => o.allow_private = true
                 "--fail-if-blocked" => o.fail_if_blocked = true
+                "--urls-from" => { if v.is_empty() { fail usage("--urls-from needs a file, or - for standard input") }; o.urls_from = .Some(v.clone()) }
+                "--ndjson" => { o.ndjson = true; o.json = true }
+                "--respect-robots" => o.respect_robots = true
                 "--proxy" => o.proxy = .Some(v)
                 "--save" => o.save = .Some(v)
                 "--save-dir" => o.save_dir = .Some(v)
@@ -236,11 +251,13 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
     }
     if o.mode is .Mcp {
         if !o.urls.is_empty() { fail usage("mcp takes no URL: its tools take one each") }
-    } else if o.urls.is_empty() { fail usage("give at least one URL") }
+    } else if o.urls.is_empty() && o.urls_from.is_none() { fail usage("give at least one URL") }
     if o.mode is .Fetch || o.mode is .Parse {
         if o.urls.len() > 1 { fail usage("$name takes a single URL") }
         if o.mode is .Parse && o.proxy is .Some(_) { fail usage("--proxy is not for parse, which makes no requests") }
         if o.mode is .Parse && (!o.cookies.is_empty() || o.cookie_file.is_some()) { fail usage("cookies are not for parse, which makes no requests") }
+        if o.respect_robots && o.mode is .Parse { fail usage("--respect-robots is not for parse, which makes no requests") }
+        if o.respect_robots && o.browser { fail usage("--respect-robots is not for --browser yet") }
         if o.browser {
             if o.mode is .Parse { fail usage("--browser is for fetch") }
             if o.proxy is .Some(_) || !o.cookies.is_empty() || o.cookie_file.is_some() || o.allow_private || o.user_agent != default_agent {
@@ -250,8 +267,8 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
         if o.urls[0] == "-" { fail usage("give the page's URL; parse reads the HTML from standard input") }
     }
     if o.save.is_some() && o.save_dir.is_some() { fail usage("--save and --save-dir cannot be used together") }
-    if o.save.is_some() && o.urls.len() > 1 { fail usage("--save takes a single URL; use --save-dir for several") }
-    if o.save_dir.is_some() && o.urls.len() == 1 { fail usage("--save-dir takes several URLs; use --save for one") }
+    // With --urls-from, main checks the counts once it has read the file.
+    if o.urls_from.is_none() { check_save_counts(o)? }
     if o.proxy.is_none() {
         if env_proxy is .Some(p) && !p.trim().is_empty() { o.proxy = .Some(p.clone()) }
     }
@@ -259,6 +276,23 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
         if (try wire.Proxy.parse(p)) is .Err(e) { fail usage("invalid proxy: ${e.reason}") }
     }
     .Run(o)
+}
+
+/// --save is for one URL, --save-dir for several.
+pub fn check_save_counts(o: Options) fails { UsageError } {
+    if o.save.is_some() && o.urls.len() > 1 { fail usage("--save takes a single URL; use --save-dir for several") }
+    if o.save_dir.is_some() && o.urls.len() == 1 { fail usage("--save-dir takes several URLs; use --save for one") }
+}
+
+/// The URLs in a --urls-from file: one a line, trimmed, without blank lines or # comments.
+pub fn urls_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let t = line.trim()
+        if t.is_empty() || t.starts_with("#") { continue }
+        out.push(t.clone())
+    }
+    out
 }
 
 /// The proxy server without its login, as `http://host:port`. A setting that does not parse shows nothing.

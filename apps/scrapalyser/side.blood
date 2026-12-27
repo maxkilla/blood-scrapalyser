@@ -7,8 +7,11 @@ priv const SITEMAP_PATHS: [str; 5] = ["/sitemap.xml", "/sitemaps.xml", "/site-ma
 pub const SIDE_CAP_NS: u64 = 15_000_000_000
 /// RFC 9309 asks for at least 500 KiB.
 priv const MAX_ROBOTS: u64 = 524_288
-/// Raw gzip read to recognise a compressed sitemap, and the most text it may decompress to.
-priv const GZIP_PEEK: u64 = 65_536
+/// The most of a sitemap read, raw gzip or text, to count its URLs. A sitemap may hold 50 MB; past
+/// this the count says "at least".
+priv const SITEMAP_MAX: u64 = 8_388_608
+/// The most text a gzip sitemap may decompress to.
+priv const GZIP_TEXT_MAX: u64 = 16_777_216
 priv const MAX_SIDE_REDIRECTS: u64 = 5
 
 pub struct SideResults {
@@ -20,6 +23,8 @@ pub struct SideResults {
     pub child_parents: Vec<str> = []
     /// One answer per probe of the page's platform plan.
     pub platform: Vec<scrapalyser.SidePage> = []
+    /// A side request answered 429: the rest were not sent.
+    pub rate_limited: bool = false
 }
 
 /// No side requests: what a blocked page gets.
@@ -39,19 +44,19 @@ pub fn origin_of(url: std.url.Url) -> str {
 
 priv fn is_gzip(bytes: Vec<u8>) -> bool { bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b }
 
-/// Decompresses the start of a gzip stream into at most 64 KiB of text. A stream cut short by the
+/// Decompresses a gzip stream into at most 16 MiB of text. A stream cut short by the
 /// peek still gives what it decoded.
 pub fn gunzip_peek(raw: Vec<u8>) -> Option<str> {
     let d = std.compress.gzip.Decoder.new()
     let out: Vec<u8> = []
-    let pushed = try d.push_bounded(raw.view_of(), GZIP_PEEK, mut out)
+    let pushed = try d.push_bounded(raw.view_of(), GZIP_TEXT_MAX, mut out)
     if pushed is .Err(_) { return .None }
     // A complete stream gives its end only when finished; a cut one fails here and keeps what it gave.
-    if out.len() < GZIP_PEEK {
-        let finished = try d.finish_bounded(GZIP_PEEK - out.len(), mut out)
+    if out.len() < GZIP_TEXT_MAX {
+        let finished = try d.finish_bounded(GZIP_TEXT_MAX - out.len(), mut out)
         if finished is .Err(_) && out.is_empty() { return .None }
     }
-    if out.len() > GZIP_PEEK { out = out.slice(0, GZIP_PEEK) }
+    if out.len() > GZIP_TEXT_MAX { out = out.slice(0, GZIP_TEXT_MAX) }
     if out.is_empty() { return .None }
     .Some(std.text.from_utf8_lossy(out))
 }
@@ -85,7 +90,7 @@ priv fn side_fetch(client: wire.Client, deadline_ns: u64, o: Options, url_text: 
         if o.proxy is .Some(_) && !o.allow_private {
             if (try refuse_remote_resolved_target(o, url)).is_err() { return placeholder(url_text) }
         }
-        let made = try new_request(url, o, jar, deadline_ns, SIDE_CAP_NS, if whole { MAX_ROBOTS } else if peek > 0 { peek } else { GZIP_PEEK })
+        let made = try new_request(url, o, jar, deadline_ns, SIDE_CAP_NS, if whole { MAX_ROBOTS } else if peek > 0 { peek } else { SITEMAP_MAX })
         let .Ok(request) = made else { return placeholder(url_text) }
         let sent = try client.send(request)
         let next: Option<std.url.Url> = .None
@@ -106,9 +111,9 @@ priv fn side_fetch(client: wire.Client, deadline_ns: u64, o: Options, url_text: 
                     if whole {
                         if (try answer.read_all(mut body)).is_err() { return placeholder(url_text) }
                     } else {
-                        // A sitemap is recognised by its start: 2 KiB, or 64 KiB of raw gzip.
+                        // A sitemap is recognised by its start and counted from the rest, up to 8 MiB.
                         loop {
-                            let limit = if peek > 0 { peek } else if is_gzip(body) { GZIP_PEEK } else { scrapalyser.SITEMAP_PEEK_BYTES }
+                            let limit = if peek > 0 { peek } else { SITEMAP_MAX }
                             if body.len() >= limit { break }
                             let got = try answer.read(mut body)
                             match got { .Ok(n) => { if n == 0 { break } }, .Err(_) => break }
@@ -151,6 +156,7 @@ pub fn side_phase(client: wire.Client, deadline_ns: u64, o: Options, final_url: 
     for path in ROBOTS_PATHS {
         let .Some(address) = resolve_on(origin, path) else { continue }
         let page = side_get(client, deadline_ns, o, address, jar, true)
+        if page.status == 429 { r.rate_limited = true; return r }
         if page.status == 200 && !page.text.trim().is_empty() {
             r.robots = .Some(page)
             break
@@ -165,16 +171,20 @@ pub fn side_phase(client: wire.Client, deadline_ns: u64, o: Options, final_url: 
     for i in 0..std.num.min(declared.len(), scrapalyser.MAX_SITEMAPS_CHECKED) {
         let page = side_get(client, deadline_ns, o, declared[i], jar, false)
         if scrapalyser.is_valid_sitemap(page) { any_valid = true }
+        let limited = page.status == 429
         r.candidates.push(declared[i].clone())
         r.pages.push(page)
+        if limited { r.rate_limited = true; return r }
     }
     // No declared sitemap, or none that works: the usual paths.
     if !any_valid {
         for path in SITEMAP_PATHS {
             let .Some(address) = resolve_on(origin, path) else { continue }
             let page = side_get(client, deadline_ns, o, address, jar, false)
+            let limited = page.status == 429
             r.candidates.push(address)
             r.pages.push(page)
+            if limited { r.rate_limited = true; return r }
         }
     }
     for i in 0..r.pages.len() {
@@ -182,8 +192,11 @@ pub fn side_phase(client: wire.Client, deadline_ns: u64, o: Options, final_url: 
         if !scrapalyser.is_valid_sitemap(r.pages[i]) { continue }
         let .Some(loc) = scrapalyser.first_index_child(r.pages[i]) else { continue }
         let .Some(child) = resolve_on(origin, loc) else { continue }
-        r.children.push(side_get(client, deadline_ns, o, child, jar, false))
+        let page = side_get(client, deadline_ns, o, child, jar, false)
+        let limited = page.status == 429
+        r.children.push(page)
         r.child_parents.push(r.candidates[i].clone())
+        if limited { r.rate_limited = true; return r }
     }
     r
 }

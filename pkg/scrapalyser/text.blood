@@ -11,16 +11,32 @@ pub fn show_delay(d: f64) -> str {
 
 priv fn yes_no(b: bool) -> str { if b { "true" } else { "false" } }
 
+priv fn plural(n: u64, one: str, many: str) -> str { "$n ${if n == 1 { one } else { many }}" }
+
+/// "index of 40 sitemaps; the first holds 50000 URLs; newest lastmod 2026-12-20 (stale)".
+priv fn sitemap_contents_line(sm: SitemapInfo) -> str {
+    let parts: Vec<str> = []
+    if sm.sitemap_count is .Some(n) { parts.push("index of ${plural(n, "sitemap", "sitemaps")}") }
+    if sm.url_count is .Some(n) {
+        let count = "${if sm.url_count_complete { "" } else { "at least " }}${plural(n, "URL", "URLs")}"
+        parts.push(if sm.sitemap_count.is_some() { "the first holds $count" } else { count })
+    }
+    let fresh = match sm.stale { .Some(true) => " (stale: over a year old)", _ => "" }
+    parts.push("newest lastmod ${or_none(sm.newest_lastmod)}$fresh")
+    std.text.join(parts, "; ")
+}
+
 /// The report as the lines of the spec's text layout, without a trailing newline.
 pub fn render_text(r: Report) -> str {
     let lines: Vec<str> = []
     lines.push("URL: ${r.url}")
     if !r.final_url.is_empty() {
-        let hops: Vec<str> = ["${h.status} ${h.url}" for h in r.redirects]
+        let hops: Vec<str> = ["${h.status} ${h.url}${if h.via is .Some("meta_refresh") { " (meta refresh)" } else { "" }}" for h in r.redirects]
         let chain = if hops.is_empty() { "no redirects" } else { "${hops.len()} redirect${if hops.len() == 1 { "" } else { "s" }}: ${std.text.join(hops, ", ")}" }
         lines.push("Final URL: ${r.final_url} ($chain)")
     }
     if r.timing is .Some(t) { lines.push("Response time: ${t.total_ms} ms (first byte ${t.first_byte_ms} ms)") }
+    if r.retry is .Some(rt) { lines.push("Retried: once, ${rt.waited_ms} ms after a ${rt.status} with Retry-After") }
     lines.push("Status: ${r.status}")
     if r.verdict is .Some(v) { lines.push("Strategy: ${strategy_label(v.strategy)} (${std.text.join(v.reasons, "; ")})") }
     match r.blocking {
@@ -47,6 +63,10 @@ pub fn render_text(r: Report) -> str {
             let parts: Vec<str> = [if e.works { "${e.label} works (${path_only(e.url)})" } else { "${e.label} ${e.problem ?? "did not work"}" } for e in p.endpoints]
             for n in p.notes { parts.push(n.clone()) }
             lines.push("Platform API: ${std.text.join(parts, "; ")}")
+        }
+        if r.client_redirect is .Some(c) {
+            let how = if c.kind == "meta_refresh" { "meta refresh${match c.delay_s { .Some(d) => " after ${show_delay(d)} s", .None => "" }}" } else { "JavaScript" }
+            lines.push("Client redirect: $how to ${or_none(c.target)}")
         }
         lines.push("JS required: ${match r.js_required { .Some(b) => yes_no(b), .None => "unknown" }}")
         let endpoints: Vec<str> = match r.api { .Some(a) => a.endpoints.clone(), .None => [] }
@@ -77,6 +97,7 @@ pub fn render_text(r: Report) -> str {
             .None => "none (0 valid, 0 declared in robots)"
         }
         lines.push("Sitemap: $sitemap_line")
+        if r.sitemap is .Some(sm) && (sm.url_count.is_some() || sm.sitemap_count.is_some()) { lines.push("Sitemap contents: ${sitemap_contents_line(sm)}") }
     }
     let rl = r.rate_limit
     lines.push("Rate limit: ${if rl.detected { "detected" } else { "none" }} (limit: ${or_none(rl.limit)}, remaining: ${or_none(rl.remaining)}, reset: ${or_none(rl.reset)}, retry-after: ${or_none(rl.retry_after)}, policy: ${or_none(rl.policy)})")

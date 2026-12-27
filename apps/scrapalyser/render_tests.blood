@@ -78,13 +78,17 @@ test "side requests resolve against the origin" {
     assert origin_of(std.url.parse("http://shop.test/x")?) == "http://shop.test"
 }
 
-test "a gzip sitemap decompresses within the peek" {
+test "a gzip sitemap decompresses within its cap" {
     let raw = std.compress.gzip.compress(std.bytes.of_str("<?xml version=\"1.0\"?><urlset></urlset>").view_of())
     assert gunzip_peek(raw) is .Some("<?xml version=\"1.0\"?><urlset></urlset>")
     // A stream cut short still gives what it decoded, or nothing.
-    let big = std.compress.gzip.compress(std.bytes.of_str(std.text.repeat("<url>x</url>", 20_000)).view_of())
-    let .Some(text) = gunzip_peek(big) else { fail std.NotFound {} }
-    assert text.len() <= 65_536 && text.starts_with("<url>x</url>")
+    let whole = std.compress.gzip.compress(std.bytes.of_str(std.text.repeat("<url>x</url>", 20_000)).view_of())
+    let .Some(text) = gunzip_peek(whole) else { fail std.NotFound {} }
+    assert text.len() == 240_000
+    // Past 16 MiB of text it stops.
+    let huge = std.compress.gzip.compress(std.bytes.of_str(std.text.repeat("<url>x</url>", 1_500_000)).view_of())
+    let .Some(cut) = gunzip_peek(huge) else { fail std.NotFound {} }
+    assert cut.len() == 16_777_216 && cut.starts_with("<url>x</url>")
     let bad: Vec<u8> = [0x1f, 0x8b, 1, 2, 3]
     assert gunzip_peek(bad) is .None
 }
@@ -122,4 +126,9 @@ test "exit codes for --fail-if-blocked" {
     assert exit_code(with_block, false) == 0
     assert exit_code(with_block, true) == EXIT_BLOCKED
     assert exit_code(with_error, true) == 1
+}
+
+test "an error carries the schema version too" {
+    let j = render_json([.Error { url: "https://x.test/", message: "timeout exceeded" }])
+    assert j.contains("\"schema_version\": 1") && j.contains("\"error\": \"timeout exceeded\"")
 }

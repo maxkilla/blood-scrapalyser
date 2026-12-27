@@ -22,3 +22,23 @@ test "no rate limit" {
     let r = detect_rate_limit([("content-type", "text/html")])
     assert !r.detected && r.headers.is_empty() && r.limit is .None
 }
+
+test "a short retry-after on a 429 is waited out, nothing else" {
+    assert retry_wait_ms(429, .Some("2")) is .Some(2000)
+    assert retry_wait_ms(429, .Some(" 0.5 ")) is .Some(500)
+    assert retry_wait_ms(429, .Some("60")) is .None
+    assert retry_wait_ms(429, .Some("Wed, 21 Oct 2026 07:28:00 GMT")) is .None
+    assert retry_wait_ms(429, .None) is .None
+    assert retry_wait_ms(503, .Some("2")) is .None
+}
+
+test "a retry and a rate limited side request lead to pacing reasons" {
+    let input = input_for(200, [], "<p>${std.text.repeat("Catalogue. ", 80)}</p>")
+    input.retry = .Some(Retry { status: 429, waited_ms: 2000 })
+    input.side_rate_limited = true
+    let r = scan(input)
+    let .Some(v) = r.verdict else { fail std.NotFound {} }
+    assert v.reasons.contains("the page answered 429 first and loaded after a 2000 ms wait: pace your requests")
+    assert v.reasons.contains("the site answered 429 to robots.txt or a sitemap, so scrapalyser stopped asking: pace your requests")
+    assert render_text(r).contains("\nRetried: once, 2000 ms after a 429 with Retry-After\n")
+}

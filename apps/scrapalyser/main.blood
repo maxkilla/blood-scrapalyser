@@ -13,6 +13,17 @@ pub fn main() -> u8 {
                 // Chrome has its own network: none of the native client's layers apply.
                 if asked.browser { return browser_dump(asked) }
                 let o = asked.clone()
+                if o.urls_from is .Some(from) {
+                    let read: Option<str> = if from == "-" {
+                        match move try std.sys.Stdio.read_all_bytes(MAX_URL_LIST) { .Ok(b) => .Some(std.text.from_utf8_lossy(b.into_vec())), .Err(_) => .None }
+                    } else {
+                        try std.sys.Fs.read_text(from)
+                    }
+                    let .Some(text) = read else { std.sys.Stdio.eprintln("scrapalyser: cannot read the URLs of --urls-from"); return 1 }
+                    for u in urls_in(text) { o.urls.push(u.clone()) }
+                    if o.urls.is_empty() { std.sys.Stdio.eprintln("scrapalyser: --urls-from gave no URL"); return 2 }
+                    if (try check_save_counts(o)) is .Err(e) { std.sys.Stdio.eprintln("scrapalyser: ${e.message}"); return 2 }
+                }
                 if ssrf.env_allows_private_network() { o.allow_private = true }
                 if o.cookie_file is .Some(path) {
                     let read: Option<str> = try std.sys.Fs.read_text(path)
@@ -38,6 +49,9 @@ pub fn main() -> u8 {
         }
     }
 }
+
+/// The most of standard input --urls-from - reads.
+priv const MAX_URL_LIST: u64 = 67_108_864
 
 /// A scan, or fetch's one page.
 priv fn start(o: Options) -> u8
@@ -66,7 +80,7 @@ priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
     }
     let blocked = scrapalyser.is_blocked(fetched.status, fetched.headers, fetched.tree, fetched.html)
     let side = if blocked { no_side_results() } else { side_phase(client, deadline, o, fetched.final_url, jar) }
-    if !blocked {
+    if !blocked && !side.rate_limited {
         side.platform = platform_probes(client, deadline, o, scrapalyser.platform_plan(fetched.final_url.href(), fetched.headers, fetched.tree), jar)
     }
     let input = scrapalyser.ScanInput {
@@ -74,12 +88,17 @@ priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
         headers: fetched.headers, cookies: fetched.cookies, html: fetched.html, tree: fetched.tree
         robots: side.robots, sitemap_candidates: side.candidates, sitemaps: side.pages, sitemap_declared_count: side.declared_count
         sitemap_children: side.children, sitemap_child_parents: side.child_parents, platform_pages: side.platform
-        redirects: fetched.redirects, timing: .Some(scrapalyser.Timing { total_ms: fetched.elapsed_ms, first_byte_ms: fetched.first_byte_ms })
+        side_rate_limited: side.rate_limited
+        redirects: fetched.redirects, retry: fetched.retry, timing: .Some(scrapalyser.Timing { total_ms: fetched.elapsed_ms, first_byte_ms: fetched.first_byte_ms })
     }
     let report = scrapalyser.scan(input)
     if o.proxy is .Some(p) { report.proxy = .Some(proxy_server(p)) }
     if o.search is .Some(query) {
-        report.search = .Some(search_site(client, deadline, o, input.tree, input.final_url, report, mut jar, query))
+        report.search = .Some(if side.rate_limited {
+            scrapalyser.search_info(query, scrapalyser.SEARCH_FAILED, .Some("the site answered 429 to scrapalyser's side requests, so its search was not run"))
+        } else {
+            search_site(client, deadline, o, input.tree, input.final_url, report, mut jar, query, input.robots)
+        })
     }
     .Report(report)
 }
@@ -99,13 +118,25 @@ priv fn run(o: Options) -> u8
         }
         .Ok(client) => {
             defer wire.Client.close(move client)
-            // Each URL keeps its slot, so the output order is the input order.
-            items = std.tasks.for_n_bounded(o.urls.len(), o.workers) { i => scan_url(client, o, o.urls[i]) }
+            if o.ndjson {
+                // Each report is printed the moment its URL is done; the lock keeps lines whole.
+                let out: std.sync.Mutex<u8> = std.sync.Mutex.new(0)
+                items = std.tasks.for_n_bounded(o.urls.len(), o.workers) { i =>
+                    let item = scan_url(client, o, o.urls[i])
+                    let line = "${item_json_line(item)}\n"
+                    out.with { mut failed: u8 => { if print(line) != 0 { failed = 1 } } }
+                    item
+                }
+                if std.sync.Mutex.into_inner(move out) != 0 { return 1 }
+            } else {
+                // Each URL keeps its slot, so the output order is the input order.
+                items = std.tasks.for_n_bounded(o.urls.len(), o.workers) { i => scan_url(client, o, o.urls[i]) }
+            }
         }
     }
     let code = exit_code(items, o.fail_if_blocked)
-    let output = if o.json { render_json(items) } else { render_text(items) }
-    if print(output) != 0 { code = 1 }
+    let output = if o.ndjson { "${std.text.join([item_json_line(i) for i in items], "\n")}\n" } else if o.json { render_json(items) } else { render_text(items) }
+    if !o.ndjson && print(output) != 0 { code = 1 }
     if o.save is .Some(path) {
         if (try save(path, output)).is_err() {
             std.sys.Stdio.eprintln("scrapalyser: cannot write $path")
