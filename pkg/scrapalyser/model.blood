@@ -79,6 +79,16 @@ pub struct SitemapInfo {
     pub declared_in_robots: u64
     /// Every sitemap request in order, with its status, so a miss says why.
     pub checked: Vec<SitemapCheck> = []
+    /// URLs in the first sitemap found or, for a sitemap index, in its first child.
+    pub url_count: Option<u64> = .None
+    /// False when the file was longer than scrapalyser reads: there are at least `url_count`.
+    pub url_count_complete: bool = false
+    /// For a sitemap index, how many sitemaps it lists.
+    pub sitemap_count: Option<u64> = .None
+    /// The newest `<lastmod>` in the first sitemap (and an index's first child), as written.
+    pub newest_lastmod: Option<str> = .None
+    /// Whether that is more than a year older than the scan: decoration rather than a crawl source.
+    pub stale: Option<bool> = .None
 }
 
 /// One redirect: the URL that answered, its status, and where it sent the client.

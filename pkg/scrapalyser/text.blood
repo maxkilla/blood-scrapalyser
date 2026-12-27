@@ -11,6 +11,21 @@ pub fn show_delay(d: f64) -> str {
 
 priv fn yes_no(b: bool) -> str { if b { "true" } else { "false" } }
 
+priv fn plural(n: u64, one: str, many: str) -> str { "$n ${if n == 1 { one } else { many }}" }
+
+/// "index of 40 sitemaps; the first holds 50000 URLs; newest lastmod 2026-12-20 (stale)".
+priv fn sitemap_contents_line(sm: SitemapInfo) -> str {
+    let parts: Vec<str> = []
+    if sm.sitemap_count is .Some(n) { parts.push("index of ${plural(n, "sitemap", "sitemaps")}") }
+    if sm.url_count is .Some(n) {
+        let count = "${if sm.url_count_complete { "" } else { "at least " }}${plural(n, "URL", "URLs")}"
+        parts.push(if sm.sitemap_count.is_some() { "the first holds $count" } else { count })
+    }
+    let fresh = match sm.stale { .Some(true) => " (stale: over a year old)", _ => "" }
+    parts.push("newest lastmod ${or_none(sm.newest_lastmod)}$fresh")
+    std.text.join(parts, "; ")
+}
+
 /// The report as the lines of the spec's text layout, without a trailing newline.
 pub fn render_text(r: Report) -> str {
     let lines: Vec<str> = []
@@ -77,6 +92,7 @@ pub fn render_text(r: Report) -> str {
             .None => "none (0 valid, 0 declared in robots)"
         }
         lines.push("Sitemap: $sitemap_line")
+        if r.sitemap is .Some(sm) && (sm.url_count.is_some() || sm.sitemap_count.is_some()) { lines.push("Sitemap contents: ${sitemap_contents_line(sm)}") }
     }
     let rl = r.rate_limit
     lines.push("Rate limit: ${if rl.detected { "detected" } else { "none" }} (limit: ${or_none(rl.limit)}, remaining: ${or_none(rl.remaining)}, reset: ${or_none(rl.reset)}, retry-after: ${or_none(rl.retry_after)}, policy: ${or_none(rl.policy)})")

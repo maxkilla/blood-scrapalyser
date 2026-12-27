@@ -21,6 +21,12 @@
 - Block page fixtures in `apps/scrapalyser/testdata/blockpages`, checked by the integration
   test, with a script to capture real ones.
 
+- Sitemap depth: how many URLs the first sitemap holds (an index's first child for an index, with
+  the number of sitemaps it lists), its newest `<lastmod>`, and whether that is over a year old.
+  Sitemaps are read up to 8 MiB (16 MiB decompressed) to count; past that the count is
+  "at least". New text line `Sitemap contents:`; JSON `sitemap.url_count`,
+  `url_count_complete`, `sitemap_count`, `newest_lastmod`, `stale`.
+
 ### fetch --browser
 - The Chrome helper is built into the binary and run with `python3 -c`: the binary alone is
   enough, with no `scrapalyser-browser.py` beside it. `$SCRAPALYSER_BROWSER_HELPER` still names

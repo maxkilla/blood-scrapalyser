@@ -158,3 +158,38 @@ test "the text and verdict name the path and rule" {
     let .Some(v) = r.verdict else { fail std.NotFound {} }
     assert v.reasons.contains("robots.txt disallows /account/orders (Disallow: /account/)")
 }
+
+priv const URLSET_3: str = "<?xml version=\"1.0\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:image=\"http://www.google.com/schemas/sitemap-image/1.1\"><url><loc>https://s.test/a</loc><lastmod>2026-11-02</lastmod><image:image><image:loc>https://s.test/a.jpg</image:loc></image:image></url><url><loc>https://s.test/b</loc><lastmod>2026-12-20T08:15:00+00:00</lastmod></url><url><loc>https://s.test/c</loc></url></urlset>"
+
+test "sitemap contents: entries, newest lastmod, whole file" {
+    let c = sitemap_contents(page("u", 200, "application/xml", URLSET_3))
+    assert c.entries == 3 && c.newest is .Some("2026-12-20T08:15:00+00:00") && c.complete
+    let cut = sitemap_contents(page("u", 200, "application/xml", URLSET_3[..120].clone()))
+    assert !cut.complete
+}
+
+priv fn depth_of(pages: Vec<SidePage>, children: Vec<SidePage>, parents: Vec<str>, scanned_at: str) -> SitemapInfo {
+    let candidates: Vec<str> = [p.url.clone() for p in pages]
+    let info = evaluate_sitemap(candidates, pages, pages.len())
+    add_sitemap_depth(mut info, pages, candidates, children, parents, scanned_at)
+    info
+}
+
+test "a urlset's depth and freshness" {
+    let info = depth_of([page("https://s.test/sitemap.xml", 200, "application/xml", URLSET_3)], [], [], "2026-12-26T14:00:00Z")
+    assert info.url_count is .Some(3) && info.url_count_complete && info.sitemap_count is .None
+    assert info.newest_lastmod is .Some("2026-12-20T08:15:00+00:00") && info.stale is .Some(false)
+    let old = depth_of([page("https://s.test/sitemap.xml", 200, "application/xml", "<urlset><url><loc>x</loc><lastmod>2023-05-01</lastmod></url></urlset>")], [], [], "2026-12-26T14:00:00Z")
+    assert old.stale is .Some(true)
+    let undated = depth_of([page("https://s.test/sitemap.xml", 200, "application/xml", "<urlset><url><loc>x</loc></url></urlset>")], [], [], "2026-12-26T14:00:00Z")
+    assert undated.newest_lastmod is .None && undated.stale is .None
+}
+
+test "an index counts its sitemaps and its first child's urls" {
+    let index = "<sitemapindex><sitemap><loc>https://s.test/s1.xml</loc><lastmod>2026-12-26</lastmod></sitemap><sitemap><loc>https://s.test/s2.xml</loc></sitemap></sitemapindex>"
+    let info = depth_of([page("https://s.test/sitemap.xml", 200, "application/xml", index)], [page("https://s.test/s1.xml", 200, "application/xml", URLSET_3)], ["https://s.test/sitemap.xml"], "2026-12-26T14:00:00Z")
+    assert info.sitemap_count is .Some(2) && info.url_count is .Some(3) && info.newest_lastmod is .Some("2026-12-26")
+    let r = scan(input_for(200, [], "<p>x</p>"))
+    r.sitemap = .Some(info)
+    assert render_text(r).contains("\nSitemap contents: index of 2 sitemaps; the first holds 3 URLs; newest lastmod 2026-12-26\n")
+}

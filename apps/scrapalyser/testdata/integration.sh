@@ -22,6 +22,7 @@ echo "$out" | grep -qx "Technology: Next.js" || fail "technology"
 echo "$out" | grep -qx "API endpoints: https://api.shop.test/v1/items" || fail "api"
 echo "$out" | grep -qx "robots.txt: allowed for / (crawl-delay: 2.0)" || fail "robots"
 echo "$out" | grep -qx "Sitemap: $base/sitemap-products.xml (1 valid, 2 declared in robots)" || fail "sitemap"
+echo "$out" | grep -q "^Sitemap contents: 2 URLs; newest lastmod 2026-12-20" || fail "sitemap contents: $out"
 echo "$out" | grep -qx "Rate limit: detected (limit: 60, remaining: none, reset: none, retry-after: none, policy: none)" || fail "rate limit"
 
 out=$("$bin" "$base/blocked" --allow-private-network)
@@ -102,6 +103,7 @@ import json,sys; s=json.load(sys.stdin)['sitemap']
 assert s['found'] and s['urls']==['http://127.0.0.1:8767/w/rest.php/site/v1/sitemap/0'] and s['declared_in_robots']==1, s
 c=s['checked']; assert c[0]['kind']=='sitemapindex' and c[0]['declared'], c
 child=[x for x in c if x['from_index']]; assert len(child)==1 and child[0]['valid'] and child[0]['kind'] in ('urlset','gzip'), c
+assert s['sitemap_count']==1 and s['url_count']==2 and s['url_count_complete'] and s['newest_lastmod']=='2026-12-20', s
 " || fail "sitemap index with a gzip child: $out"
 # The same sitemap refused: the text line says why.
 out=$("$bin" http://127.0.0.1:8768/ --allow-private-network)

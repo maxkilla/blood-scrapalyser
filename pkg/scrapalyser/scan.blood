@@ -45,5 +45,6 @@ priv fn scan_facts(input: ScanInput) -> Report {
 priv fn sitemap_info(input: ScanInput) -> SitemapInfo {
     let info = evaluate_sitemap(input.sitemap_candidates, input.sitemaps, input.sitemap_declared_count)
     info.checked = sitemap_checks(input.sitemap_candidates, input.sitemaps, input.sitemap_declared_count, input.sitemap_children, input.sitemap_child_parents)
+    add_sitemap_depth(mut info, input.sitemaps, input.sitemap_candidates, input.sitemap_children, input.sitemap_child_parents, input.scanned_at)
     info
 }

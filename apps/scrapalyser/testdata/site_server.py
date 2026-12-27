@@ -1,7 +1,8 @@
 # Local test site for integration.sh: a Next.js-like page, robots.txt, sitemaps, redirects,
 # a Cloudflare block page and a slow page. Port 8765, and 8766 with "gz" (a raw gzip sitemap).
 import gzip, http.server, sys
-SITEMAP = b'<?xml version="1.0"?><urlset><url><loc>http://127.0.0.1:8765/a</loc></url></urlset>'
+SITEMAP = (b'<?xml version="1.0"?><urlset><url><loc>http://127.0.0.1:8765/a</loc><lastmod>2026-12-20</lastmod></url>'
+           b'<url><loc>http://127.0.0.1:8765/b</loc></url></urlset>')
 PAGES = {
   "/": (200, {"Content-Type": "text/html; charset=utf-8", "X-RateLimit-Limit": "60", "Set-Cookie": "sess=abc; Path=/"},
         b'<html><head><title>Shop</title><script type="application/ld+json">{"@type":"Product"}</script></head>'
