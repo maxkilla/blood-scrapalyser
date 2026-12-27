@@ -9,6 +9,7 @@ pub fn main() -> u8 {
             .Ok(.Help) => print(USAGE)
             .Ok(.Version) => print("scrapalyser $VERSION\n")
             .Ok(.Run(asked)) => {
+                asked.helper = helper_file()
                 if asked.mode is .Parse { return parse_dump(asked) }
                 // Chrome has its own network: none of the native client's layers apply.
                 if asked.browser { return browser_dump(asked) }
@@ -55,7 +56,7 @@ priv const MAX_URL_LIST: u64 = 67_108_864
 
 /// A scan, or fetch's one page.
 priv fn start(o: Options) -> u8
-    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks } {
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks, std.sys.Process } {
     match o.mode {
         .Fetch => fetch_dump(o)
         .Mcp => serve_mcp(o)
@@ -69,7 +70,7 @@ priv fn print(text: str) -> u8 needs { std.sys.Stdio } {
 
 /// One URL from start to report. The deadline starts here, when the scan begins.
 priv fn scan_url(client: wire.Client, o: Options, url: str) -> OutputItem
-    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.Random } {
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.Random, std.sys.Process } {
     let scanned_at = std.time.format_rfc3339(std.sys.Clock.wall())
     let deadline = std.sys.Clock.now() + (o.timeout_s * 1_000_000_000.0).to_u64()
     let .Some(jar) = jar_for(o, url) else { return .Error { url: url.clone(), message: "cannot make a cookie jar" } }
@@ -129,7 +130,7 @@ priv fn repeat_run(client: wire.Client, o: Options, url: str) -> scrapalyser.Run
 }
 
 priv fn run(o: Options) -> u8
-    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks } {
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks, std.sys.Process } {
     let proxy: Option<wire.Proxy> = match o.proxy {
         .Some(text) => match try wire.Proxy.parse(text) { .Ok(p) => .Some(p.clone()), .Err(_) => .None }
         .None => .None

@@ -65,6 +65,7 @@ Page options, for fetch and parse:
                             that need JavaScript. Needs Python 3.11+, Playwright for Python
                             and Chrome
   --show-browser            like --browser, in a window, to pass a verification by hand
+  --screenshot FILE         with --browser, also save a PNG of Chrome's window to FILE
   --respect-robots          fetch only: refuse a page that robots.txt disallows
   fetch also takes --proxy, --timeout, --user-agent, --cookie, --cookies and
   --allow-private-network.
@@ -79,6 +80,17 @@ Exit status: 0 on success, 1 on failure, 2 for a command line error, 3 when
 /// What the command does with its URLs.
 @derive(Copy, Eq)
 pub enum Mode { Scan, Fetch, Parse, Mcp }
+
+/// Which engines a scan tries the page with.
+@derive(Copy, Eq)
+pub enum Engine {
+    /// The plain fetch only.
+    Static
+    /// Chrome too, when the plain fetch is blocked or the page needs JavaScript.
+    Auto
+    /// Chrome too, every time.
+    Browser
+}
 
 pub struct Options {
     pub mode: Mode = .Scan
@@ -222,6 +234,14 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                 "--urls-from" => { if v.is_empty() { fail usage("--urls-from needs a file, or - for standard input") }; o.urls_from = .Some(v.clone()) }
                 "--ndjson" => { o.ndjson = true; o.json = true }
                 "--respect-robots" => o.respect_robots = true
+                "--try-browser" => o.engine = .Auto
+                "--engine" => o.engine = match v.trim() {
+                    "static" => .Static
+                    "auto" => .Auto
+                    "browser" => .Browser
+                    _ => fail usage("--engine takes auto, static or browser")
+                }
+                "--screenshot" => { if v.is_empty() { fail usage("--screenshot needs a file") }; o.screenshot = .Some(v.clone()) }
                 "--proxy" => o.proxy = .Some(v)
                 "--save" => o.save = .Some(v)
                 "--save-dir" => o.save_dir = .Some(v)
@@ -275,7 +295,15 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
             }
         }
         if o.urls[0] == "-" { fail usage("give the page's URL; parse reads the HTML from standard input") }
+        if o.screenshot.is_some() && !o.browser { fail usage("--screenshot needs --browser: only Chrome draws the page") }
     }
+    if o.mode is .Scan && !(o.engine is .Static) {
+        // --allow-private-network stays for the plain fetch: Chrome opens public HTTPS pages only, and says so.
+        if !o.cookies.is_empty() || o.cookie_file.is_some() || o.user_agent != default_agent {
+            fail usage("Chrome uses its own network, so --engine auto or browser cannot use cookies or --user-agent")
+        }
+    }
+    if o.mode is .Scan && o.screenshot.is_some() && o.engine is .Static { fail usage("--screenshot needs Chrome: add --try-browser or --engine browser") }
     if o.save.is_some() && o.save_dir.is_some() { fail usage("--save and --save-dir cannot be used together") }
     // With --urls-from, main checks the counts once it has read the file.
     if o.urls_from.is_none() { check_save_counts(o)? }
@@ -285,6 +313,8 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
     if o.proxy is .Some(given) { o.proxy = .Some(normalize_proxy(given)) }
     if o.proxy is .Some(p) {
         if (try wire.Proxy.parse(p)) is .Err(e) { fail usage("invalid proxy: ${e.reason}") }
+        // Chrome would come from this machine's own IP: its result would say nothing about the proxy's.
+        if o.mode is .Scan && !(o.engine is .Static) { fail usage("Chrome does not go through a proxy, so --engine auto or browser cannot use --proxy or $$SCRAPALYSER_PROXY") }
     }
     .Run(o)
 }
@@ -293,6 +323,7 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
 pub fn check_save_counts(o: Options) fails { UsageError } {
     if o.save.is_some() && o.urls.len() > 1 { fail usage("--save takes a single URL; use --save-dir for several") }
     if o.save_dir.is_some() && o.urls.len() == 1 { fail usage("--save-dir takes several URLs; use --save for one") }
+    if o.screenshot.is_some() && o.urls.len() > 1 { fail usage("--screenshot takes a single URL") }
 }
 
 /// The URLs in a --urls-from file: one a line, trimmed, without blank lines or # comments.

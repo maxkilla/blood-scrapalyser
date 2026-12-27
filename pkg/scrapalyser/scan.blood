@@ -10,6 +10,7 @@ pub fn scan(input: ScanInput) -> Report {
     r.timing = input.timing
     r.retry = input.retry
     r.side_rate_limited = input.side_rate_limited
+    r.attempts = [static_attempt(r)]
     r.verdict = .Some(decide(r))
     r
 }

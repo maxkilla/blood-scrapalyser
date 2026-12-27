@@ -151,6 +151,13 @@ pub struct Report {
     pub proxy: Option<str>
     /// How to scrape the page, decided from the rest of the report.
     pub verdict: Option<Verdict> = .None
+    /// Each engine that tried the page, in order: the plain fetch, then Chrome if it ran.
+    pub attempts: Vec<EngineAttempt> = []
+    /// The XHR and fetch calls the page made in Chrome, its own site first. Empty when Chrome did
+    /// not run.
+    pub observed_api: Vec<ObservedCall> = []
+    /// The PNG of Chrome's window that --screenshot wrote.
+    pub screenshot: Option<str> = .None
     /// Only when the CLI was asked to search the site.
     pub search: Option<SearchInfo> = .None
     /// Only with --repeat: what the scans of the page had in common.
