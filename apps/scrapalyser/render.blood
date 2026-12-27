@@ -45,6 +45,9 @@ pub fn render_json(items: Vec<OutputItem>) -> str {
 /// One result as pretty JSON, without a trailing newline.
 pub fn item_json_pretty(item: OutputItem) -> str { pretty(item_json(item)) }
 
+/// One result as one line of JSON, for --ndjson.
+pub fn item_json_line(item: OutputItem) -> str { item_json(item) }
+
 /// `NNN_host.ext` for `--save-dir`: the 1-based index on 3 digits and the host with anything but
 /// `[A-Za-z0-9.-]` replaced, then `_2`, `_3`... when the name is taken.
 pub fn out_name(index: u64, url: str, ext: str, mut used: Vec<str>) -> str {

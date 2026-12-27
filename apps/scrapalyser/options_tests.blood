@@ -134,3 +134,24 @@ test "chrome takes public https links without credentials" {
     assert browser_refusal("https://user:pw@shop.test/") is .Some(_)
     assert browser_refusal("not a url") is .Some(_)
 }
+
+test "urls from a file or standard input, and ndjson" {
+    let o = run_of(["--urls-from", "sites.txt", "--ndjson"])?
+    assert o.urls.is_empty() && o.urls_from is .Some("sites.txt") && o.ndjson && o.json
+    assert run_of(["https://a.test", "--urls-from=-"])?.urls_from is .Some("-")
+    // --save-dir with one URL waits until the file is read.
+    assert run_of(["https://a.test", "--urls-from", "more.txt", "--save-dir", "out"])?.save_dir is .Some("out")
+    assert refused(["fetch", "https://a.test", "--urls-from", "x"])
+    assert refused(["fetch", "https://a.test", "--ndjson"])
+    assert refused(["--urls-from"])
+}
+
+test "the urls in a list" {
+    assert urls_in("https://a.test\n\n  # a comment\n  https://b.test/x  \r\n#https://c.test\n") == ["https://a.test", "https://b.test/x"]
+    assert urls_in("").is_empty()
+}
+
+test "ndjson is one compact line per result" {
+    let line = item_json_line(.Error { url: "https://x.test/", message: "timeout exceeded" })
+    assert !line.contains("\n") && line.contains("\"error\":\"timeout exceeded\"")
+}

@@ -57,6 +57,21 @@ out=$("$bin" "$base/jsbounce" --allow-private-network)
 echo "$out" | grep -qx "Client redirect: JavaScript to $base/shop" || fail "javascript bounce line: $out"
 echo "$out" | grep -q "^Strategy: static fetch OK (this page is a bounce: it sends the browser to $base/shop by JavaScript" || fail "javascript bounce verdict: $out"
 
+# --urls-from and --ndjson: a report a line as each URL finishes, so the slow page comes last.
+list=$(mktemp)
+printf '# sites\n%s\n\n%s\n%s\n' "$base/slow1" "$base/cdn" "$base/blocked" > "$list"
+out=$("$bin" --urls-from "$list" --allow-private-network --ndjson --workers 3)
+echo "$out" | python3 -I -c "
+import json, sys
+lines = sys.stdin.read().splitlines()
+d = [json.loads(l) for l in lines]
+assert len(d) == 3 and d[-1]['url'].endswith('/slow1'), [x['url'] for x in d]
+assert {x['url'].rsplit('/', 1)[1] for x in d} == {'slow1', 'cdn', 'blocked'}
+" || fail "ndjson batch: $out"
+out=$(printf '%s\n' "$base/cdn" | "$bin" --urls-from - --allow-private-network --ndjson)
+[ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ] || fail "urls from standard input: $out"
+rm -f "$list"
+
 # --fail-if-blocked: status 3 on a blocked page, 0 when every page can be scraped.
 set +e
 "$bin" "$base/" "$base/blocked" --allow-private-network --fail-if-blocked >/dev/null; code=$?

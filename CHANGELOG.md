@@ -45,6 +45,8 @@
   metadata address (plain or as IPv6), and robots.txt and sitemaps that do.
 
 ### Output
+- `--urls-from FILE` (or `-` for standard input) scans a list of URLs, and `--ndjson` prints each
+  report as one line of JSON as soon as its URL is done.
 - `schema_version` (now 1) opens every JSON report and error. It goes up when a field is renamed
   or removed or changes meaning.
 

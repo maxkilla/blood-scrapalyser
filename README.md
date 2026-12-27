@@ -63,6 +63,13 @@ A site that is only behind Cloudflare's CDN, with nothing challenging the reques
 }
 ```
 
+For a long list, `--urls-from sites.txt --ndjson --workers 16` streams one report a line as each
+site finishes, instead of waiting for the slowest:
+
+```bash
+scrapalyser --urls-from sites.txt --ndjson | jq -r 'select(.verdict.strategy == "platform_api") | .url'
+```
+
 `schema_version` goes up when a field is renamed or removed or changes meaning; a new field leaves
 it as it is. An error is `{"schema_version": 1, "url": ..., "error": ...}`.
 
@@ -145,6 +152,8 @@ From `USAGE`:
 | `--cookies FILE` | A browser's cookies, as its JSON export or a cookies.txt; each goes only to its own domain |
 | `--allow-private-network` | Allow private and loopback addresses |
 | `--fail-if-blocked` | Exit with status 3 when a page is blocked, for a CI check that a target can still be scraped |
+| `--urls-from FILE` | Scan the URLs in FILE too, one a line (`#` starts a comment); `-` reads them from standard input |
+| `--ndjson` | One JSON report a line, printed as soon as each URL is done (in the order they finish) |
 | `--version` | Print the version |
 | `--help` | Print this help |
 
