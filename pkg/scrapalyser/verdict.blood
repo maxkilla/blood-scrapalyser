@@ -17,7 +17,7 @@ pub struct Verdict {
 
 /// Antibots that fingerprint clients on every request: a first page that passed says little
 /// about the next hundred from the same datacenter IP.
-priv const STRICT_ANTIBOTS: [str; 5] = ["DataDome", "PerimeterX", "Kasada", "Akamai", "Imperva"]
+priv const STRICT_ANTIBOTS: [str; 5] = ["DataDome", "HUMAN (PerimeterX)", "Kasada", "Akamai", "Imperva"]
 
 /// The strategy's wording in the text report.
 pub fn strategy_label(strategy: str) -> str {

@@ -53,6 +53,25 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body)))
                 self.end_headers(); self.wfile.write(body); return
             self.send_response(302); self.send_header("Location", "/login?next=/members"); self.send_header("Content-Length", "0"); self.end_headers(); return
+        if p.startswith('/fixture/'):
+            # A saved response from testdata/blockpages, replayed with its status and headers.
+            import os, re
+            name = p[len('/fixture/'):]
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'blockpages', name + '.http')
+            if not re.fullmatch(r'[a-z0-9-]+', name) or not os.path.isfile(path):
+                self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
+            raw = open(path, 'rb').read()
+            head, _, body = raw.replace(b'\r\n', b'\n').partition(b'\n\n')
+            lines = head.decode('latin-1').split('\n')
+            # send_response_only: no Server header of Python's own ahead of the saved one.
+            self.send_response_only(int(lines[0].split()[1]))
+            for line in lines[1:]:
+                k, _, v = line.partition(':')
+                if k.lower() in ('content-length', 'transfer-encoding', 'content-encoding', 'connection'): continue
+                if k.lower() == 'set-cookie':
+                    v = re.sub(r';\s*(Secure|Domain=[^;]*)', '', v, flags=re.I)
+                self.send_header(k, v.strip())
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
         if p not in PAGES:
             self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
         code, hdrs, body = PAGES[p]

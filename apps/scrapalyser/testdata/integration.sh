@@ -35,6 +35,20 @@ echo "$out" | grep -qx "Technology: Shopify" || fail "shopify technology: $out"
 echo "$out" | grep -qx "Strategy: use the platform API (use Shopify products.json at /products.json: it answers with JSON, no scraping needed)" || fail "platform api verdict: $out"
 echo "$out" | grep -qx "Platform API: Shopify products.json works (/products.json); Shopify collections.json answered 404" || fail "platform api line: $out"
 
+# Saved block pages: each must still name its vendor and the reason.
+for expect in "$here"/blockpages/*.expect; do
+    name=$(basename "$expect" .expect)
+    out=$("$bin" "$base/fixture/$name" --allow-private-network --json)
+    echo "$out" | python3 -I -c "
+import json, sys
+want = dict(line.rstrip('\n').split('=', 1) for line in open(sys.argv[1]) if '=' in line)
+d = json.load(sys.stdin)
+got = {'antibot': d['antibot']['name'], 'reason': (d['blocking'] or {}).get('reason')}
+bad = {k: (v, got.get(k)) for k, v in want.items() if got.get(k) != v}
+assert not bad, bad
+" "$expect" || fail "block page $name: $out"
+done
+
 # --fail-if-blocked: status 3 on a blocked page, 0 when every page can be scraped.
 set +e
 "$bin" "$base/" "$base/blocked" --allow-private-network --fail-if-blocked >/dev/null; code=$?

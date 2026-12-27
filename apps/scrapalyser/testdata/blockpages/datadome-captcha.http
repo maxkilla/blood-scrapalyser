@@ -1,0 +1,8 @@
+HTTP/1.1 403 Forbidden
+Content-Type: text/html;charset=utf-8
+Server: DataDome
+X-DataDome: protected
+X-DD-B: 2
+Set-Cookie: datadome=AHrlqAAAAAMA1b2c3d4e5f6; Max-Age=31536000; Path=/; Secure; SameSite=Lax
+
+<html><head><title>example.test</title><style>#cmsg{animation: A 1.5s;}</style></head><body style="margin:0"><p id="cmsg">Please enable JS and disable any ad blocker</p><script data-cfasync="false">var dd={'rt':'c','cid':'AHrlqAAAAAMA1b2c3d4e5f6','hsh':'0123456789ABCDEF','t':'fe','s':12345,'host':'geo.captcha-delivery.com'}</script><script data-cfasync="false" src="https://ct.captcha-delivery.com/c.js"></script></body></html>
