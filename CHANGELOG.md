@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+
+
 ### Scanning
 - Platform APIs: on Shopify, WordPress, WooCommerce, Ghost, Drupal and Squarespace, the public
   JSON API is tried, and when it answers the verdict is `platform_api` ("use the platform API"),
@@ -33,6 +35,10 @@
   of passed to the proxy, which might resolve it to an internal address.
 - Integration tests for redirects into the private network: a public page redirecting to the cloud
   metadata address (plain or as IPv6), and robots.txt and sitemaps that do.
+
+### Output
+- `schema_version` (now 1) opens every JSON report and error. It goes up when a field is renamed
+  or removed or changes meaning.
 
 ## v0.1.0
 

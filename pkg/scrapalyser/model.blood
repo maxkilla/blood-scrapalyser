@@ -3,6 +3,10 @@ namespace scrapalyser
 
 pub const BLOCKED: str = "blocked by antibot"
 
+/// The JSON report's format. It goes up when a field is renamed or removed or changes meaning;
+/// a new field leaves it as it is.
+pub const SCHEMA_VERSION: u64 = 1
+
 @derive(std.Json)
 pub struct HeaderEntry { pub name: str, pub value: str }
 
@@ -92,6 +96,8 @@ pub struct Timing {
 
 @derive(std.Json)
 pub struct Report {
+    /// See [[SCHEMA_VERSION]].
+    pub schema_version: u64 = SCHEMA_VERSION
     pub url: str
     /// Where the redirects ended.
     pub final_url: str = ""

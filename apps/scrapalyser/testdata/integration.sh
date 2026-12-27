@@ -75,7 +75,7 @@ n=$("$bin" "$base/slow1" "$base/blocked" "$base/slow2" --allow-private-network -
 [ "$n" = "slow1,blocked,slow2" ] || fail "multi-URL order: $n"
 
 out=$("$bin" "$base/" --allow-private-network --json)
-echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['status']==200 and d['technology']=='Next.js' and d['blocked'] is False and d['sitemap']['found']" || fail "plain page json"
+echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['schema_version']==1 and d['status']==200 and d['technology']=='Next.js' and d['blocked'] is False and d['sitemap']['found']" || fail "plain page json"
 
 out=$("$bin" "$base/blocked" --allow-private-network --json)
 echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['blocked'] and d['technology'] is None and d['robots_txt'] is None and d['login_wall'] is None" || fail "blocked json nulls"

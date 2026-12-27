@@ -53,6 +53,7 @@ A site that is only behind Cloudflare's CDN, with nothing challenging the reques
 
 ```json
 {
+  "schema_version": 1,
   "url": "https://example.test/",
   "status": 200,
   "blocked": false,
@@ -61,6 +62,9 @@ A site that is only behind Cloudflare's CDN, with nothing challenging the reques
   "verdict": { "strategy": "static_fetch", "reasons": ["plain HTML with no protection in the way"] }
 }
 ```
+
+`schema_version` goes up when a field is renamed or removed or changes meaning; a new field leaves
+it as it is. An error is `{"schema_version": 1, "url": ..., "error": ...}`.
 
 ### Platform APIs
 
