@@ -24,7 +24,7 @@ Technology: Next.js
 JS required: true
 API endpoints: https://api.shop.test/v1/items
 Embedded data: JSON-LD (schema.org), Next.js (__NEXT_DATA__)
-robots.txt: allowed (crawl-delay: 2.0)
+robots.txt: allowed for / (crawl-delay: 2.0)
 Sitemap: https://shop.example/sitemap-products.xml (1 valid, 2 declared in robots)
 Rate limit: detected (limit: 60, remaining: none, reset: none, retry-after: none, policy: none)
 Login wall: none (login available: true)
@@ -89,15 +89,17 @@ replaced by `shop.example`.
 
 ## Install
 
-Each tagged release has a Linux x86-64 binary and the Chrome helper for `fetch --browser`:
+Each tagged release has a Linux x86-64 binary and an Apple silicon (arm64) macOS binary. Each is
+one file, with the Chrome helper for `fetch --browser` built in:
 
 ```bash
-tar -xzf scrapalyser-v0.1.0-linux-x64.tar.gz
+tar -xzf scrapalyser-vX.Y.Z-macos-arm64.tar.gz    # or ...-linux-x64.tar.gz
 sudo install scrapalyser /usr/local/bin/
-sudo install -m 644 scrapalyser-browser.py /usr/local/bin/   # only for fetch --browser
 ```
 
-Elsewhere, build it from source (below).
+The macOS binary has OpenSSL built in and needs no Homebrew. It isn't signed, so the first run
+may need `xattr -d com.apple.quarantine scrapalyser` after a download in a browser. Elsewhere,
+build it from source (below).
 
 ## Prerequisites
 
@@ -176,9 +178,10 @@ licence (see `LICENSE-vein` and `NOTICE-vein`).
 
 `fetch --browser` opens the page in Chrome without a window and prints the DOM it built, in any
 `--dump` format; `--show-browser` opens a window, to pass a verification by hand. It runs Vein's
-helper, `scrapalyser-browser.py`, which must sit next to the binary (the CI artifact has both) or
-be named by `$SCRAPALYSER_BROWSER_HELPER`. It needs Python 3.11+, Playwright for Python and
-Google Chrome. Chrome uses its own network, through the helper's guard that only lets public HTTPS
+helper, `scrapalyser-browser.py`, which is built into the binary; `$SCRAPALYSER_BROWSER_HELPER`
+can name another copy to run instead. After editing the helper, run
+`python3 tools/embed-browser-helper.py` to rebuild `browser_helper.blood`. It needs Python
+3.11+, Playwright for Python and Google Chrome. Chrome uses its own network, through the helper's guard that only lets public HTTPS
 addresses through, so `--browser` takes no `--proxy`, cookies, `--user-agent` or
 `--allow-private-network`.
 

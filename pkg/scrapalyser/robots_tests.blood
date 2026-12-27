@@ -138,3 +138,23 @@ test "index children are checked and tied to their index" {
     let checks = sitemap_checks(c, [page(c[0], 200, "application/xml", WIKI_INDEX)], 1, [child], [c[0].clone()])
     assert checks[1].valid && checks[1].from_index is .Some("https://a.test/index.xml") && !checks[1].declared
 }
+
+test "the scanned path and the rule that decided it" {
+    let robots = robots_page("User-agent: *\nDisallow: /private\nAllow: /private/press\nDisallow: /*.pdf$\n")
+    let denied = evaluate_robots(robots, "https://shop.test/private/notes?x=1")
+    assert denied.allowed is .Some(false) && denied.path is .Some("/private/notes?x=1") && denied.rule is .Some("Disallow: /private")
+    let press = evaluate_robots(robots, "https://shop.test/private/press/today")
+    assert press.allowed is .Some(true) && press.rule is .Some("Allow: /private/press")
+    let free = evaluate_robots(robots, "https://shop.test/")
+    assert free.allowed is .Some(true) && free.path is .Some("/") && free.rule is .None
+    assert evaluate_robots(robots, "https://shop.test/a/report.pdf").rule is .Some("Disallow: /*.pdf$")
+}
+
+test "the text and verdict name the path and rule" {
+    let input = input_for(200, [], "<p>${std.text.repeat("Private notes. ", 60)}</p>")
+    input.final_url = "https://shop.test/account/orders"
+    let r = scan(input)
+    assert render_text(r).contains("\nrobots.txt: disallowed for /account/orders by Disallow: /account/ (crawl-delay: 5.0)\n")
+    let .Some(v) = r.verdict else { fail std.NotFound {} }
+    assert v.reasons.contains("robots.txt disallows /account/orders (Disallow: /account/)")
+}

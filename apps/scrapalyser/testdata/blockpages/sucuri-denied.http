@@ -1,0 +1,7 @@
+HTTP/1.1 403 Forbidden
+Content-Type: text/html
+Server: Sucuri/Cloudproxy
+X-Sucuri-ID: 18015
+X-Sucuri-Block: BLK01
+
+<!DOCTYPE html><html><head><title>Sucuri WebSite Firewall - Access Denied</title></head><body><div id="main-container"><h1>Access Denied - Sucuri Website Firewall</h1><table><tr><td>Your IP:</td><td>203.0.113.7</td></tr><tr><td>URL:</td><td>www.example.test/</td></tr><tr><td>Block ID:</td><td>BLK01</td></tr><tr><td>Block reason:</td><td>Access from your Country was disabled by the administrator.</td></tr></table><p>If you are the site owner (or you manage this site), please whitelist your IP or if you think this block is an error please <a href="https://support.sucuri.net">open a support ticket</a>.</p></div></body></html>

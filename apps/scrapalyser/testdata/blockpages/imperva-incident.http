@@ -1,0 +1,7 @@
+HTTP/1.1 403 Forbidden
+Content-Type: text/html
+X-Iinfo: 13-123456789-0 NNNN RT(1700000000000 0) q(0 -1 -1 -1) r(0 -1)
+X-CDN: Imperva
+Set-Cookie: visid_incap_1234567=AbCdEfGh1234; expires=Sat, 26 Dec 2027 00:00:00 GMT; HttpOnly; path=/
+
+<html style="height:100%"><head><META NAME="ROBOTS" CONTENT="NOINDEX, NOFOLLOW"><meta name="format-detection" content="telephone=no"></head><body style="margin:0px;height:100%"><iframe id="main-iframe" src="/_Incapsula_Resource?CWUDNSAI=9&xinfo=13-123456789-0&incident_id=1234000560078-901234567&edet=12&cinfo=04000000" frameborder=0 width="100%" height="100%">Request unsuccessful. Incapsula incident ID: 1234000560078-901234567</iframe></body></html>
