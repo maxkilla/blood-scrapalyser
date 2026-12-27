@@ -43,7 +43,7 @@ jobs:
   # SDK and OpenSSL), so it builds on a macOS runner. OpenSSL is linked statically, so the binary
   # runs on a Mac without Homebrew.
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
 
