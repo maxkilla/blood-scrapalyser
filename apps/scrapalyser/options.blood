@@ -272,6 +272,7 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
     if o.proxy.is_none() {
         if env_proxy is .Some(p) && !p.trim().is_empty() { o.proxy = .Some(p.clone()) }
     }
+    if o.proxy is .Some(given) { o.proxy = .Some(normalize_proxy(given)) }
     if o.proxy is .Some(p) {
         if (try wire.Proxy.parse(p)) is .Err(e) { fail usage("invalid proxy: ${e.reason}") }
     }
@@ -295,6 +296,84 @@ pub fn urls_in(text: str) -> Vec<str> {
     out
 }
 
+/// Characters a URL's login can hold as they are.
+priv fn is_unreserved(b: u8) -> bool {
+    (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || b == 0x2d || b == 0x2e || b == 0x5f || b == 0x7e
+}
+
+/// `text` with every byte but letters, digits and `-._~` written as `%XX`.
+priv fn percent_encode(text: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if is_unreserved(b) { out.push(text[i..i + 1]) } else {
+            out.push("%")
+            out.push(hex[(b >> 4).to_u64()..(b >> 4).to_u64() + 1])
+            out.push(hex[(b & 15).to_u64()..(b & 15).to_u64() + 1])
+        }
+    }
+    out
+}
+
+priv fn is_port(text: str) -> bool {
+    if text.is_empty() || text.len() > 5 { return false }
+    for i in 0..text.len() { if text.byte(i) < 0x30 || text.byte(i) > 0x39 { return false } }
+    true
+}
+
+/// `host:port` or `[v6]:port`: what follows a login, when it names its port.
+priv fn is_host_port(text: str) -> bool {
+    if text.starts_with("[") { return true }
+    let parts = text.split(":")
+    parts.len() == 2 && !parts[0].is_empty() && is_port(parts[1])
+}
+
+/// "user:pass" as a URL's login: the user ends at the first colon, the password may hold anything.
+priv fn login_part(userinfo: str) -> str {
+    let colon: Option<u64> = try userinfo.find(":")
+    match colon {
+        .Some(at) => "${percent_encode(userinfo[..at])}:${percent_encode(userinfo[at + 1..])}"
+        .None => percent_encode(userinfo)
+    }
+}
+
+/// A proxy as providers hand them out, written as the URL the client reads: `USER:PASS@HOST:PORT`,
+/// `HOST:PORT:USER:PASS` and `HOST:PORT`, with or without a scheme. The host ends at the last `@`,
+/// so a password may hold `@` and `:`; those are encoded. Anything else is left for the parser to
+/// refuse.
+pub fn normalize_proxy(setting: str) -> str {
+    let text = setting.trim()
+    let scheme = ""
+    let rest = text.clone()
+    let mark: Option<u64> = try text.find("://")
+    if mark is .Some(at) {
+        scheme = text[..at + 3].clone()
+        rest = text[at + 3..].clone()
+    }
+    // A path or a slash at the end is not part of the address.
+    if rest.ends_with("/") { rest = rest[..rest.len() - 1].clone() }
+    let last_at: Option<u64> = .None
+    for i in 0..rest.len() { if rest.byte(i) == 0x40 { last_at = .Some(i) } }
+    let lead = if scheme.is_empty() { "http://" } else { scheme.clone() }
+    if last_at is .Some(at) && is_host_port(rest[at + 1..]) { return "$lead${login_part(rest[..at])}@${rest[at + 1..]}" }
+    if rest.starts_with("[") { return text.clone() }
+    let parts = rest.split(":")
+    if parts.len() >= 4 && is_port(parts[1]) && !parts[0].contains("@") {
+        let user = percent_encode(parts[2])
+        let password = percent_encode(rest[parts[0].len() + parts[1].len() + parts[2].len() + 3..])
+        return "$lead$user:$password@${parts[0]}:${parts[1]}"
+    }
+    if last_at is .Some(at) { return "$lead${login_part(rest[..at])}@${rest[at + 1..]}" }
+    text.clone()
+}
+
+/// What a proxy that refused the login means, for a setting with or without one.
+pub fn proxy_auth_message(setting: Option<str>) -> str {
+    let has_login = match setting { .Some(s) => s.contains("@"), .None => false }
+    if has_login { "the proxy refused the credentials (407): check its user name and password" } else { "the proxy wants a user name and password (407): give them in the proxy setting" }
+}
+
 /// The proxy server without its login, as `http://host:port`. A setting that does not parse shows nothing.
 pub fn proxy_server(setting: str) -> str {
     let p = wire.Proxy.parse(setting) catch { wire.InvalidProxy { .. } => return "" }
@@ -310,9 +389,14 @@ pub fn proxy_server(setting: str) -> str {
     "$scheme://$host:${p.port}"
 }
 
-/// Replaces the password of a proxy setting wherever it appears in `text`.
+/// Replaces the password of a proxy setting wherever it appears in `text`, and says plainly when the
+/// proxy refused the login.
 pub fn hide_password(text: str, proxy: Option<str>) -> str {
     let .Some(setting) = proxy else { return text.clone() }
+    if text.contains("the proxy wants a user name and a password it accepts") || text.contains("the SOCKS proxy did not accept the login") {
+        let wanted = if text.contains("SOCKS") && setting.contains("@") { "the SOCKS proxy refused the credentials: check its user name and password" } else { proxy_auth_message(proxy) }
+        return text.replace("the proxy wants a user name and a password it accepts", wanted).replace("the SOCKS proxy did not accept the login", wanted)
+    }
     let .Ok(u) = try std.url.parse(if setting.contains("://") { setting.clone() } else { "http://$setting" }) else { return text.clone() }
     let out = text.clone()
     let password = u.password().to_owned()

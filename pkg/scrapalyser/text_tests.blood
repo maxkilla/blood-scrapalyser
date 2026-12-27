@@ -14,7 +14,7 @@ test "a full text report" {
         "Technology: Next.js",
         "JS required: true",
         "API endpoints: none",
-        "Embedded data: Next.js (__NEXT_DATA__)",
+        "Embedded data: Next.js (__NEXT_DATA__) in script#__NEXT_DATA__ (<1 KB)",
         "robots.txt: allowed for /products/1 (crawl-delay: 5.0)",
         "Sitemap: https://shop.test/sitemap.xml (1 valid, 1 declared in robots)",
         "Sitemap contents: 0 URLs; newest lastmod none",
@@ -103,4 +103,14 @@ test "redirects and timing print under the url" {
     assert text.contains("\nFinal URL: https://shop.test/products/1 (2 redirects: 301 http://shop.test/p/1, 302 https://shop.test/p/1)\nResponse time: 412 ms (first byte 120 ms)\n")
     let j = std.json.encode(r)
     assert j.contains("\"final_url\":\"https://shop.test/products/1\"") && j.contains("\"timing\":{\"total_ms\":412,\"first_byte_ms\":120}")
+}
+
+test "embedded data names its selector, size and schema types" {
+    assert approx_size(500) == "<1 KB" && approx_size(21_500) == "~21 KB" && approx_size(952_320) == "~930 KB" && approx_size(1_300_000) == "~1.2 MB"
+    let ld = Source { kind: JSON_LD_TYPE, selector: "script[type=\"application/ld+json\"]", size: 21_500, schema_types: .Some(["ItemList", "BreadcrumbList"]) }
+    assert source_text(ld) == "$JSON_LD_TYPE in script[type=\"application/ld+json\"] (~21 KB; ItemList, BreadcrumbList)"
+    let next = Source { kind: "Next.js (__NEXT_DATA__)", selector: "script#__NEXT_DATA__", size: 952_320, schema_types: .None }
+    assert source_text(next) == "Next.js (__NEXT_DATA__) in script#__NEXT_DATA__ (~930 KB)"
+    let state = Source { kind: "window.__INITIAL_STATE__", selector: "window.__INITIAL_STATE__", size: 3000, schema_types: .None }
+    assert source_text(state) == "window.__INITIAL_STATE__ (~3 KB)"
 }

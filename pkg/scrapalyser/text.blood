@@ -13,6 +13,22 @@ priv fn yes_no(b: bool) -> str { if b { "true" } else { "false" } }
 
 priv fn plural(n: u64, one: str, many: str) -> str { "$n ${if n == 1 { one } else { many }}" }
 
+/// A size as the report rounds it: "~21 KB", "~1.2 MB", "<1 KB".
+pub fn approx_size(chars: u64) -> str {
+    if chars < 1024 { return "<1 KB" }
+    if chars < 1_048_576 { return "~${(chars + 512) / 1024} KB" }
+    let tenths = (chars * 10 + 524_288) / 1_048_576
+    "~${tenths / 10}.${tenths % 10} MB"
+}
+
+/// What an extractor needs to know of one source: what it is, where, how big, and its schema types.
+/// `JSON-LD (schema.org) in script[type="application/ld+json"] (~21 KB; ItemList, BreadcrumbList)`.
+pub fn source_text(s: Source) -> str {
+    let types = match s.schema_types { .Some(t) => if t.is_empty() { "" } else { "; ${std.text.join(t, ", ")}" }, .None => "" }
+    let place = if s.kind.contains(s.selector) { "" } else { " in ${s.selector}" }
+    "${s.kind}$place (${approx_size(s.size)}$types)"
+}
+
 /// "index of 40 sitemaps; the first holds 50000 URLs; newest lastmod 2026-12-20 (stale)".
 priv fn sitemap_contents_line(sm: SitemapInfo) -> str {
     let parts: Vec<str> = []
@@ -71,7 +87,7 @@ pub fn render_text(r: Report) -> str {
         lines.push("JS required: ${match r.js_required { .Some(b) => yes_no(b), .None => "unknown" }}")
         let endpoints: Vec<str> = match r.api { .Some(a) => a.endpoints.clone(), .None => [] }
         lines.push("API endpoints: ${if endpoints.is_empty() { "none" } else { std.text.join(endpoints, ", ") }}")
-        let kinds: Vec<str> = match r.embedded_data { .Some(e) => [s.kind.clone() for s in e.sources], .None => [] }
+        let kinds: Vec<str> = match r.embedded_data { .Some(e) => [source_text(s) for s in e.sources], .None => [] }
         lines.push("Embedded data: ${if kinds.is_empty() { "none" } else { std.text.join(kinds, ", ") }}")
         let robots_line = match r.robots_txt {
             .Some(rb) => {

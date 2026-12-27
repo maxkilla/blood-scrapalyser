@@ -15,7 +15,7 @@ test "defaults" {
 
 test "every option" {
     let o = run_of(["--json", "https://a.test", "--proxy", "user:pw@proxy.test:3128", "--timeout=12.5", "--workers", "2", "--user-agent", "X", "--allow-private-network", "https://b.test", "--save-dir", "out"])?
-    assert o.json && o.urls == ["https://a.test", "https://b.test"] && o.proxy is .Some("user:pw@proxy.test:3128")
+    assert o.json && o.urls == ["https://a.test", "https://b.test"] && o.proxy is .Some("http://user:pw@proxy.test:3128")
     assert o.timeout_s == 12.5 && o.workers == 2 && o.user_agent == "X" && o.allow_private && o.save_dir is .Some("out")
 }
 
@@ -168,4 +168,28 @@ test "a search page that robots.txt disallows is refused only when asked" {
     assert robots_refusal(robots, "https://a.test/search?q=x") is .Some("robots.txt disallows /search?q=x (Disallow: /search), and --respect-robots is set")
     assert robots_refusal(robots, "https://a.test/find?q=x") is .None
     assert robots_refusal(.None, "https://a.test/search?q=x") is .None
+}
+
+test "proxies as providers hand them out" {
+    assert normalize_proxy("proxy.test:3128") == "proxy.test:3128"
+    assert normalize_proxy("user:pw@proxy.test:3128") == "http://user:pw@proxy.test:3128"
+    assert normalize_proxy("proxy.test:3128:user:pw") == "http://user:pw@proxy.test:3128"
+    // A password may hold : and @; the host starts after the last @.
+    assert normalize_proxy("user:p@ss:w0rd@proxy.test:3128") == "http://user:p%40ss%3Aw0rd@proxy.test:3128"
+    assert normalize_proxy("proxy.test:3128:user-zone-us:p@ss:w0rd") == "http://user-zone-us:p%40ss%3Aw0rd@proxy.test:3128"
+    assert normalize_proxy("socks5h://user:p@ss@proxy.test:1080") == "socks5h://user:p%40ss@proxy.test:1080"
+    assert normalize_proxy("socks5://proxy.test:1080:u:p") == "socks5://u:p@proxy.test:1080"
+    assert normalize_proxy("http://proxy.test:8080/") == "http://proxy.test:8080/"
+    assert normalize_proxy("[::1]:8080") == "[::1]:8080"
+    let o = run_of(["https://a.test", "--proxy", "proxy.test:3128:user:p@ss"])?
+    assert o.proxy is .Some("http://user:p%40ss@proxy.test:3128")
+    assert proxy_server(o.proxy ?? "") == "http://proxy.test:3128"
+    let .Run(env) = parse(["https://a.test"], .Some("proxy.test:8080:u:p"), "UA")? else { fail std.NotFound {} }
+    assert env.proxy is .Some("http://u:p@proxy.test:8080")
+}
+
+test "a refused proxy login is said plainly" {
+    assert hide_password("shop.test: the proxy wants a user name and a password it accepts", .Some("http://u:p@proxy.test:1")) == "shop.test: the proxy refused the credentials (407): check its user name and password"
+    assert hide_password("shop.test: the proxy wants a user name and a password it accepts", .Some("proxy.test:1")) == "shop.test: the proxy wants a user name and password (407): give them in the proxy setting"
+    assert hide_password("shop.test: the SOCKS proxy did not accept the login", .Some("socks5://u:p@proxy.test:1")) == "shop.test: the SOCKS proxy refused the credentials: check its user name and password"
 }

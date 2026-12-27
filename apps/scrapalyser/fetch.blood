@@ -240,6 +240,8 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
                 for value in answer.headers.values("set-cookie") {
                     let _ = jar.take_set_cookie(std.text.from_utf8_lossy(value), url)
                 }
+                // Through a plain HTTP proxy, a 407 is the proxy's own answer, not the site's.
+                if answer.status == 407 && o.proxy.is_some() { fail fetch_error(proxy_auth_message(o.proxy)) }
                 let location = answer.headers.get("location")
                 // A 429 with a short Retry-After is waited out and asked again, once, within the deadline.
                 let wait = scrapalyser.retry_wait_ms(answer.status, answer.headers.get("retry-after"))
