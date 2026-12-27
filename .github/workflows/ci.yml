@@ -22,6 +22,8 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - run: blood --version
+      - name: The built-in Chrome helper matches scrapalyser-browser.py
+        run: python3 -I tools/embed-browser-helper.py --check
       - run: blood check
       - run: blood lint pkg/scrapalyser pkg/suffix pkg/dump pkg/mcp apps/scrapalyser
       - run: blood test pkg/scrapalyser pkg/suffix pkg/dump pkg/mcp apps/scrapalyser
@@ -30,13 +32,9 @@ jobs:
         run: sh apps/scrapalyser/testdata/integration.sh
         env:
           SCRAPALYSER_BIN: /tmp/scrapalyser
-      - name: Put the Chrome helper next to the binary
-        run: cp apps/scrapalyser/scrapalyser-browser.py /tmp/scrapalyser-browser.py
       - name: Save the Linux binary
         uses: actions/upload-artifact@v5
         with:
           name: scrapalyser-linux-x64
-          path: |
-            /tmp/scrapalyser
-            /tmp/scrapalyser-browser.py
+          path: /tmp/scrapalyser
           if-no-files-found: error

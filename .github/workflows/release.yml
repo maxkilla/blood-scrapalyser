@@ -1,7 +1,7 @@
 name: Release
 
 # On a version tag (v0.1.0...), build and test as CI does, then make a draft GitHub release
-# with the Linux binary and the Chrome helper. Publishing the draft stays a person's choice.
+# with the Linux binary, which carries the Chrome helper. Publishing the draft stays a person's choice.
 on:
   push:
     tags: ["v*"]
@@ -28,6 +28,7 @@ jobs:
           have=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' apps/scrapalyser/options.blood)
           [ "$want" = "$have" ] || { echo "tag $GITHUB_REF_NAME but VERSION is $have"; exit 1; }
 
+      - run: python3 -I tools/embed-browser-helper.py --check
       - run: blood check
       - run: blood test pkg/scrapalyser pkg/suffix pkg/dump pkg/mcp apps/scrapalyser
       - run: blood build scrapapp.main -o /tmp/scrapalyser
@@ -39,7 +40,7 @@ jobs:
       - name: Package
         run: |
           dir=$(mktemp -d)
-          cp /tmp/scrapalyser apps/scrapalyser/scrapalyser-browser.py README.md CHANGELOG.md LICENSE LICENSE-vein NOTICE-vein "$dir"/
+          cp /tmp/scrapalyser README.md CHANGELOG.md LICENSE LICENSE-vein NOTICE-vein "$dir"/
           tar -C "$dir" -czf "/tmp/scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz" .
           (cd /tmp && sha256sum "scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz" > "scrapalyser-$GITHUB_REF_NAME-linux-x64.tar.gz.sha256")
 

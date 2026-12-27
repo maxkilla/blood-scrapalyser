@@ -4,6 +4,11 @@
 
 ### Scanning
 
+### fetch --browser
+- The Chrome helper is built into the binary and run with `python3 -c`: the binary alone is
+  enough, with no `scrapalyser-browser.py` beside it. `$SCRAPALYSER_BROWSER_HELPER` still names
+  another copy to run.
+
 ## v0.1.0
 
 The first release of the Blood port of scrapalyser.

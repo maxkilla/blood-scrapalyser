@@ -192,6 +192,17 @@ set -e
 [ $code -eq 1 ] || fail "--browser helper failure exit code: $code"
 [ $code2 -eq 1 ] && echo "$err" | grep -q "public HTTPS" || fail "--browser on plain http: $err"
 rm -rf "$bdir"
+# Without $SCRAPALYSER_BROWSER_HELPER the helper built into the binary runs, from any folder, with no
+# file beside the binary. It refuses shop.test, which has no public address (or, before that,
+# says Playwright is missing): both messages are the helper's own, not the binary's.
+if ! python3 -c "import playwright" 2>/dev/null; then
+    lone=$(mktemp -d); cp "$bin" "$lone/scrapalyser"
+    set +e
+    err=$(cd "$lone" && env -u SCRAPALYSER_BROWSER_HELPER ./scrapalyser fetch https://shop.test/app --browser --timeout 3 2>&1); code=$?
+    set -e
+    rm -rf "$lone"
+    [ $code -eq 1 ] && echo "$err" | grep -Eq "Install Playwright|Chrome needs a public HTTPS" || fail "built-in browser helper did not run: $err"
+fi
 
 # The accessibility tree, through fetch and parse.
 out=$("$bin" fetch "$base/shop" --allow-private-network --accessibility)

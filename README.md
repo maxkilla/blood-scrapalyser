@@ -94,7 +94,6 @@ Each tagged release has a Linux x86-64 binary and the Chrome helper for `fetch -
 ```bash
 tar -xzf scrapalyser-v0.1.0-linux-x64.tar.gz
 sudo install scrapalyser /usr/local/bin/
-sudo install -m 644 scrapalyser-browser.py /usr/local/bin/   # only for fetch --browser
 ```
 
 Elsewhere, build it from source (below).
@@ -176,8 +175,9 @@ licence (see `LICENSE-vein` and `NOTICE-vein`).
 
 `fetch --browser` opens the page in Chrome without a window and prints the DOM it built, in any
 `--dump` format; `--show-browser` opens a window, to pass a verification by hand. It runs Vein's
-helper, `scrapalyser-browser.py`, which must sit next to the binary (the CI artifact has both) or
-be named by `$SCRAPALYSER_BROWSER_HELPER`. It needs Python 3.11+, Playwright for Python and
+helper, `scrapalyser-browser.py`, which is built into the binary; `$SCRAPALYSER_BROWSER_HELPER`
+can name another copy to run instead. After editing the helper, run
+`python3 tools/embed-browser-helper.py` to rebuild `browser_helper.blood`. It needs Python 3.11+, Playwright for Python and
 Google Chrome. Chrome uses its own network, through the helper's guard that only lets public HTTPS
 addresses through, so `--browser` takes no `--proxy`, cookies, `--user-agent` or
 `--allow-private-network`.

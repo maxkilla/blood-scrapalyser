@@ -2,8 +2,8 @@
 /// asked. Only `--browser` starts another process; everything else stays native.
 namespace scrapapp
 
-/// The helper, next to the scrapalyser executable unless $SCRAPALYSER_BROWSER_HELPER names it.
-pub const BROWSER_HELPER: str = "scrapalyser-browser.py"
+/// $SCRAPALYSER_BROWSER_HELPER names a helper script to run in place of the one built in.
+pub const BROWSER_HELPER_ENV: str = "SCRAPALYSER_BROWSER_HELPER"
 
 /// Why Chrome cannot take this address, or `.None` when it can: the helper opens public HTTPS
 /// pages without credentials only.
@@ -13,22 +13,20 @@ pub fn browser_refusal(url: str) -> Option<str> {
     .None
 }
 
-/// Where the helper is, or why it cannot be found.
-priv fn helper_path() -> Result<str, str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    if std.sys.Env.var("SCRAPALYSER_BROWSER_HELPER") is .Some(p) && !p.trim().is_empty() { return .Ok(p.trim()) }
-    let executable = std.sys.Process.self_path() ?? ""
-    let directory = std.path.parent(executable) ?? ""
-    if !std.path.is_abs(directory) { return .Err("cannot locate the scrapalyser executable") }
-    let helper = std.path.join(directory, BROWSER_HELPER)
-    if !(std.sys.Fs.exists(helper) ?? false) { return .Err("--browser needs $BROWSER_HELPER next to scrapalyser, or its path in SCRAPALYSER_BROWSER_HELPER") }
-    .Ok(helper)
+/// How Python is told what to run: the file in $SCRAPALYSER_BROWSER_HELPER, or the helper built into
+/// this binary.
+priv fn helper_args() -> Vec<str> needs { std.sys.Env } {
+    if std.sys.Env.var(BROWSER_HELPER_ENV) is .Some(p) && !p.trim().is_empty() { return [p.trim()] }
+    ["-c", BROWSER_HELPER_SOURCE]
 }
 
 pub fn browser_dump(o: Options) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     if browser_refusal(o.urls[0]) is .Some(why) { return page_failure(why, o) }
-    let helper = match helper_path() { .Ok(p) => p, .Err(why) => return page_failure(why, o) }
     let seconds = std.num.max(1, o.timeout_s.ceil().to_u64())
-    let args: Vec<str> = ["-P", helper, o.urls[0].clone(), "$seconds"]
+    let args: Vec<str> = ["-P"]
+    for a in helper_args() { args.push(a.clone()) }
+    args.push(o.urls[0].clone())
+    args.push("$seconds")
     if o.show_browser { args.push("--show-browser") }
     // The helper keeps the time itself and says what it waited for. This limit is for a helper that hangs.
     let cmd = std.sys.Command { args, stdout: .Capture, stderr: .Inherit, timeout_ns: (seconds + 5) * 1_000_000_000, ..std.sys.command("python3") }
