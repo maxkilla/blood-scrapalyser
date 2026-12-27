@@ -95,6 +95,8 @@ pub struct Report {
     /// CDNs the response came through, such as Cloudflare: not bot protection by themselves.
     pub cdn: Vec<str> = []
     pub technology: Option<str>
+    /// The platform's public API, when the technology has one, and whether it answered.
+    pub platform_api: Option<PlatformApiInfo> = .None
     pub js_required: Option<bool>
     pub api: Option<ApiInfo>
     pub embedded_data: Option<EmbeddedDataInfo>
@@ -145,6 +147,8 @@ pub struct ScanInput {
     pub sitemap_children: Vec<SidePage> = []
     /// The index that listed each child, in the same order.
     pub sitemap_child_parents: Vec<str> = []
+    /// One answer per probe of `platform_plan`, in the same order.
+    pub platform_pages: Vec<SidePage> = []
 }
 
 /// The value of the first pair named `name`.

@@ -5,10 +5,11 @@ pub const STRATEGY_STATIC: str = "static_fetch"
 pub const STRATEGY_JS: str = "js_rendering"
 pub const STRATEGY_RESIDENTIAL: str = "residential_ip"
 pub const STRATEGY_BLOCKED: str = "blocked"
+pub const STRATEGY_API: str = "platform_api"
 
 @derive(std.Json)
 pub struct Verdict {
-    /// static_fetch, js_rendering, residential_ip or blocked.
+    /// platform_api, static_fetch, js_rendering, residential_ip or blocked.
     pub strategy: str
     /// The facts behind it, most important first, in plain words.
     pub reasons: Vec<str>
@@ -25,6 +26,7 @@ pub fn strategy_label(strategy: str) -> str {
         "js_rendering" => "needs JS rendering"
         "residential_ip" => "needs residential IP"
         "blocked" => "blocked, don't bother"
+        "platform_api" => "use the platform API"
         _ => strategy.clone()
     }
 }
@@ -62,9 +64,22 @@ pub fn decide(r: Report) -> Verdict {
             reasons.push("the page is drawn by JavaScript and holds no embedded data")
         }
     }
+    if r.platform_api is .Some(p) {
+        let working: Vec<PlatformEndpoint> = [e.clone() for e in p.endpoints if e.works]
+        if !working.is_empty() {
+            strategy = STRATEGY_API
+            // The shortcut goes first: it makes the rest of the page's facts matter less.
+            let first: Vec<str> = ["use ${working[0].label} at ${path_only(working[0].url)}: it answers with JSON, no scraping needed"]
+            for x in reasons { first.push(x.clone()) }
+            reasons = first
+        } else {
+            for e in p.endpoints { reasons.push("${p.platform} detected, but ${e.label} ${e.problem ?? "did not work"}") }
+            for n in p.notes { reasons.push(n.clone()) }
+        }
+    }
     if r.antibot.name is .Some(name) {
         if STRICT_ANTIBOTS.any({ s => s == name }) {
-            strategy = STRATEGY_RESIDENTIAL
+            if strategy != STRATEGY_API { strategy = STRATEGY_RESIDENTIAL }
             reasons.push("$name checks every client: this page passed, but datacenter IPs at volume are likely to be challenged")
         } else {
             reasons.push("$name is present but did not block this request")

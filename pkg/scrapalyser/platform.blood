@@ -1,0 +1,164 @@
+/// The public APIs a detected platform usually exposes, and what came back when the CLI tried them.
+namespace scrapalyser
+
+/// One endpoint to try.
+pub struct ProbePlan {
+    pub url: str
+    /// What the report calls it, such as "Shopify products.json".
+    pub label: str
+    /// "[" when the answer must be a JSON array, "{" for any JSON object, or a key the JSON object
+    /// must hold, such as "products".
+    pub expect: str
+}
+
+pub struct PlatformPlan {
+    pub platform: str
+    pub probes: Vec<ProbePlan>
+    /// What could not be tried, in plain words.
+    pub notes: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct PlatformEndpoint {
+    pub label: str
+    pub url: str
+    /// 0 when the request failed.
+    pub status: u16
+    pub works: bool
+    /// Why it does not work, in plain words; null when it works.
+    pub problem: Option<str>
+}
+
+@derive(std.Json)
+pub struct PlatformApiInfo {
+    pub platform: str
+    pub endpoints: Vec<PlatformEndpoint>
+    /// What could not be tried, such as a Ghost Content API without its key.
+    pub notes: Vec<str> = []
+}
+
+/// The most of a probe's answer the CLI reads: enough to see how its JSON starts.
+pub const PROBE_PEEK_BYTES: u64 = 65_536
+
+priv fn probe(url: str, label: str, expect: str) -> ProbePlan { ProbePlan { url: url.clone(), label: label.clone(), expect: expect.clone() } }
+
+/// `scheme://host[:port]`, or "" for text that is not a URL.
+priv fn origin_text(url: str) -> str {
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return "" }
+    match u.port { .Some(p) => "${u.scheme}://${u.host}:$p", .None => "${u.scheme}://${u.host}" }
+}
+
+/// The root of the WordPress REST API the page links to with rel="https://api.w.org/", if it is on
+/// the page's own site.
+priv fn wp_api_root(tree: dom.DomTree, page_url: str, origin: str) -> str {
+    for l in elements(tree, "link") {
+        if element_attr(tree, l, "rel") is .Some(rel) && rel.trim() == "https://api.w.org/" {
+            let href = attr_or_empty(tree, l, "href")
+            let full = std.url.resolve(page_url, href) catch { std.Malformed { .. } => continue }
+            let text = full.href()
+            if origin_text(text) == origin { return if text.ends_with("/") { text } else { "$text/" } }
+        }
+    }
+    "$origin/wp-json/"
+}
+
+priv fn is_woocommerce(tree: dom.DomTree, page_url: str) -> bool {
+    let marks = page_marks(tree)
+    named(marks.classes, ["woocommerce", "woocommerce-page", "woocommerce-"]) || own_assets(tree, page_url).contains("/plugins/woocommerce/")
+}
+
+priv fn is_content_key(key: str) -> bool {
+    if key.len() != 26 { return false }
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        if !((b >= 0x30 && b <= 0x39) || (b >= 0x61 && b <= 0x66)) { return false }
+    }
+    true
+}
+
+/// The Content API address and key a Ghost theme puts on its Portal or search script.
+priv fn ghost_content_api(tree: dom.DomTree, origin: str) -> Option<(str, str)> {
+    for s in elements(tree, "script") {
+        let key = attr_or_empty(tree, s, "data-key")
+        let api = attr_or_empty(tree, s, "data-api")
+        if key.is_empty() || api.is_empty() { continue }
+        if origin_text(api) != origin { continue }
+        // A Content API key is 26 hex digits; anything else is not one.
+        if !is_content_key(key) { continue }
+        return .Some((if api.ends_with("/") { api } else { "$api/" }, key))
+    }
+    .None
+}
+
+priv fn with_query(url: str, pair: str) -> str {
+    let hash: Option<u64> = try url.find("#")
+    let base = match hash { .Some(i) => url[..i].clone(), .None => url.clone() }
+    if base.contains("?") { "$base&$pair" } else { "$base?$pair" }
+}
+
+/// The endpoints to try for the page's platform, or none for a platform without a public API.
+pub fn platform_plan(final_url: str, headers: Vec<(str, str)>, tree: dom.DomTree) -> Option<PlatformPlan> {
+    let origin = origin_text(final_url)
+    if origin.is_empty() { return .None }
+    match detect_technology(final_url, headers, tree, "") {
+        "Shopify" => .Some(PlatformPlan { platform: "Shopify", probes: [
+            probe("$origin/products.json?limit=1", "Shopify products.json", "products")
+            probe("$origin/collections.json?limit=1", "Shopify collections.json", "collections")
+        ] })
+        "WordPress" => {
+            let root = wp_api_root(tree, final_url, origin)
+            let posts = probe("${root}wp/v2/posts?per_page=1", "the WordPress REST API", "[")
+            if is_woocommerce(tree, final_url) {
+                .Some(PlatformPlan { platform: "WooCommerce", probes: [probe("${root}wc/store/v1/products?per_page=1", "the WooCommerce Store API", "["), posts] })
+            } else {
+                .Some(PlatformPlan { platform: "WordPress", probes: [posts] })
+            }
+        }
+        "Ghost" => match ghost_content_api(tree, origin) {
+            .Some((api, key)) => .Some(PlatformPlan { platform: "Ghost", probes: [probe("${api}posts/?key=$key&limit=1", "the Ghost Content API", "posts")] })
+            .None => .Some(PlatformPlan { platform: "Ghost", probes: [], notes: ["the Ghost Content API at /ghost/api/content/ needs the site's Content API key, which this page does not show"] })
+        }
+        "Drupal" => .Some(PlatformPlan { platform: "Drupal", probes: [probe("$origin/jsonapi", "Drupal JSON:API", "links")] })
+        "Squarespace" => .Some(PlatformPlan { platform: "Squarespace", probes: [probe(with_query(final_url, "format=json"), "Squarespace ?format=json", "{")] })
+        _ => .None
+    }
+}
+
+/// Whether an answer is the JSON a probe expects, or why not.
+pub fn probe_result(p: ProbePlan, page: SidePage) -> PlatformEndpoint {
+    let e = PlatformEndpoint { label: p.label.clone(), url: p.url.clone(), status: page.status, works: false, problem: .None }
+    let body = page.text.trim_start()
+    if page.status == 0 {
+        e.problem = .Some("did not answer")
+    } else if page.status != 200 {
+        e.problem = .Some("answered ${page.status}")
+    } else if page.content_type.contains("html") || !(body.starts_with("{") || body.starts_with("[")) {
+        let kind = if page.content_type.is_empty() { "something" } else { page.content_type.split(";")[0].trim() }
+        e.problem = .Some("answered $kind, not JSON")
+    } else if p.expect == "[" {
+        if body.starts_with("[") { e.works = true } else { e.problem = .Some("answered JSON that is not a list") }
+    } else if !body.starts_with("{") {
+        e.problem = .Some("answered JSON that is not an object")
+    } else if p.expect == "{" || body.contains("\"${p.expect}\"") {
+        e.works = true
+    } else {
+        e.problem = .Some("answered JSON without \"${p.expect}\"")
+    }
+    e
+}
+
+/// The plan's probes matched with their answers, in order.
+pub fn platform_api_info(plan: PlatformPlan, pages: Vec<SidePage>) -> PlatformApiInfo {
+    let endpoints: Vec<PlatformEndpoint> = []
+    for i in 0..plan.probes.len() {
+        let page = if i < pages.len() { pages[i].clone() } else { SidePage { url: plan.probes[i].url.clone(), status: 0, content_type: "", text: "", gzip_ok: false } }
+        endpoints.push(probe_result(plan.probes[i], page))
+    }
+    PlatformApiInfo { platform: plan.platform.clone(), endpoints, notes: plan.notes.clone() }
+}
+
+/// The path of a URL, without its query: a Ghost key stays out of the reasons.
+pub fn path_only(url: str) -> str {
+    let u = std.url.parse(url) catch { std.Malformed { .. } => return url.clone() }
+    u.path.clone()
+}

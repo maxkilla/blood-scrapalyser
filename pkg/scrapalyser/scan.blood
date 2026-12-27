@@ -30,6 +30,7 @@ priv fn scan_facts(input: ScanInput) -> Report {
         blocking: .None
         antibot, cdn
         technology: .Some(detect_technology(input.final_url, input.headers, input.tree, input.html))
+        platform_api: match platform_plan(input.final_url, input.headers, input.tree) { .Some(plan) => .Some(platform_api_info(plan, input.platform_pages)), .None => .None }
         js_required: .Some(detect_js_required(input.tree))
         api: .Some(detect_api(input.headers, input.tree))
         embedded_data: .Some(detect_embedded_data(input.tree))

@@ -18,6 +18,8 @@ pub struct SideResults {
     pub declared_count: u64
     pub children: Vec<scrapalyser.SidePage> = []
     pub child_parents: Vec<str> = []
+    /// One answer per probe of the page's platform plan.
+    pub platform: Vec<scrapalyser.SidePage> = []
 }
 
 /// No side requests: what a blocked page gets.
@@ -57,6 +59,19 @@ pub fn gunzip_peek(raw: Vec<u8>) -> Option<str> {
 /// One side GET. Any failure gives the placeholder with status 0; it never fails the scan.
 pub fn side_get(client: wire.Client, deadline_ns: u64, o: Options, url_text: str, jar: net.CookieJar, whole: bool) -> scrapalyser.SidePage
     needs { wire.Services, wire.Resolver, std.sys.Dns } {
+    side_fetch(client, deadline_ns, o, url_text, jar, whole, 0)
+}
+
+/// A platform API probe: the first 64 KiB of the answer, as text.
+pub fn probe_get(client: wire.Client, deadline_ns: u64, o: Options, url_text: str, jar: net.CookieJar) -> scrapalyser.SidePage
+    needs { wire.Services, wire.Resolver, std.sys.Dns } {
+    side_fetch(client, deadline_ns, o, url_text, jar, false, scrapalyser.PROBE_PEEK_BYTES)
+}
+
+/// `whole` reads the body up to 512 KiB; otherwise `peek` bytes of text, or with `peek` 0 the
+/// start of a sitemap.
+priv fn side_fetch(client: wire.Client, deadline_ns: u64, o: Options, url_text: str, jar: net.CookieJar, whole: bool, peek: u64) -> scrapalyser.SidePage
+    needs { wire.Services, wire.Resolver, std.sys.Dns } {
     let first = try std.url.parse(url_text)
     let .Ok(start) = first else { return placeholder(url_text) }
     let url = start.clone()
@@ -70,7 +85,7 @@ pub fn side_get(client: wire.Client, deadline_ns: u64, o: Options, url_text: str
         if o.proxy is .Some(_) && !o.allow_private {
             if (try refuse_remote_resolved_target(o, url)).is_err() { return placeholder(url_text) }
         }
-        let made = try new_request(url, o, jar, deadline_ns, SIDE_CAP_NS, if whole { MAX_ROBOTS } else { GZIP_PEEK })
+        let made = try new_request(url, o, jar, deadline_ns, SIDE_CAP_NS, if whole { MAX_ROBOTS } else if peek > 0 { peek } else { GZIP_PEEK })
         let .Ok(request) = made else { return placeholder(url_text) }
         let sent = try client.send(request)
         let next: Option<std.url.Url> = .None
@@ -93,14 +108,14 @@ pub fn side_get(client: wire.Client, deadline_ns: u64, o: Options, url_text: str
                     } else {
                         // A sitemap is recognised by its start: 2 KiB, or 64 KiB of raw gzip.
                         loop {
-                            let limit = if is_gzip(body) { GZIP_PEEK } else { scrapalyser.SITEMAP_PEEK_BYTES }
+                            let limit = if peek > 0 { peek } else if is_gzip(body) { GZIP_PEEK } else { scrapalyser.SITEMAP_PEEK_BYTES }
                             if body.len() >= limit { break }
                             let got = try answer.read(mut body)
                             match got { .Ok(n) => { if n == 0 { break } }, .Err(_) => break }
                         }
                     }
                     let page = scrapalyser.SidePage { url: url_text.clone(), status: answer.status, content_type: ctype, text: "", gzip_ok: false }
-                    if !whole && is_gzip(body) {
+                    if !whole && peek == 0 && is_gzip(body) {
                         if gunzip_peek(body) is .Some(t) {
                             page.text = t
                             page.gzip_ok = true
@@ -171,4 +186,11 @@ pub fn side_phase(client: wire.Client, deadline_ns: u64, o: Options, final_url: 
         r.child_parents.push(r.candidates[i].clone())
     }
     r
+}
+
+/// One GET per endpoint the page's platform usually exposes (at most two).
+pub fn platform_probes(client: wire.Client, deadline_ns: u64, o: Options, plan: Option<scrapalyser.PlatformPlan>, jar: net.CookieJar) -> Vec<scrapalyser.SidePage>
+    needs { wire.Services, wire.Resolver, std.sys.Dns } {
+    let .Some(p) = plan else { return [] }
+    [probe_get(client, deadline_ns, o, probe.url, jar) for probe in p.probes]
 }
