@@ -12,7 +12,19 @@ python3 -I "$here/site_server.py" wiki403 & s5=$!
 rllog=$(mktemp)
 python3 -I "$here/site_server.py" ratelimit "$rllog" & s7=$!
 trap 'kill $s1 $s2 $s4 $s5 $s7 2>/dev/null || true; rm -f "$rllog"' EXIT
-sleep 1
+# Each server is up once its port takes a connection: a fixed pause was too short on a busy runner.
+wait_port() {
+    python3 -I -c "
+import socket, sys, time
+for _ in range(100):
+    try:
+        socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=1).close(); sys.exit(0)
+    except OSError:
+        time.sleep(0.1)
+sys.exit(1)
+" "$1" || { echo "FAIL: nothing listens on port $1"; exit 1; }
+}
+for port in 8765 8766 8767 8768 8769; do wait_port $port; done
 fail() { echo "FAIL: $1"; exit 1; }
 base=http://127.0.0.1:8765
 
@@ -375,7 +387,7 @@ PY
 python3 -I "$proxydir/proxy.py" 8799 & s3=$!
 python3 -I "$proxydir/rproxy.py" 8797 "$proxydir/requests.log" & s6=$!
 trap 'kill $s1 $s2 $s3 $s4 $s5 $s6 $s7 2>/dev/null || true; rm -rf "$proxydir" "$rllog"' EXIT
-sleep 1
+for port in 8797 8799; do wait_port $port; done
 
 # A public page that redirects to the cloud metadata address, plain or written as IPv6, is refused.
 for hop in hop hop6; do
