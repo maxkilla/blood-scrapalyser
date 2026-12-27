@@ -82,6 +82,19 @@ priv fn decide_page(r: Report) -> Verdict {
             for n in p.notes { reasons.push(n.clone()) }
         }
     }
+    if r.openapi is .Some(spec) && spec.found {
+        let at = path_only(spec.url ?? "")
+        let version = match spec.version { .Some(v) => " (OpenAPI $v)", .None => "" }
+        let lead = "use the documented API: an OpenAPI spec answers at $at$version, no scraping needed"
+        if strategy != STRATEGY_API {
+            strategy = STRATEGY_API
+            let first: Vec<str> = [lead]
+            for x in reasons { first.push(x.clone()) }
+            reasons = first
+        } else {
+            reasons.push(lead)
+        }
+    }
     if r.client_redirect is .Some(c) {
         let to = match c.target { .Some(t) => t.clone(), .None => "an address its script works out" }
         let how = if c.kind == "meta_refresh" { "a meta refresh${match c.delay_s { .Some(d) => " after ${show_delay(d)} s", .None => "" }}" } else { "JavaScript" }

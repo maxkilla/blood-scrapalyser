@@ -138,6 +138,9 @@ pub struct Report {
     pub technology: Option<str>
     /// The platform's public API, when the technology has one, and whether it answered.
     pub platform_api: Option<PlatformApiInfo> = .None
+    /// A documented API: an OpenAPI or Swagger spec at a conventional address, when the CLI
+    /// looked. Null on a blocked page, where nothing was asked.
+    pub openapi: Option<OpenApiInfo> = .None
 
     /// The page sends the browser elsewhere itself: a slow meta refresh, or a JavaScript bounce.
     pub client_redirect: Option<ClientRedirect> = .None
@@ -203,6 +206,8 @@ pub struct ScanInput {
     pub sitemap_child_parents: Vec<str> = []
     /// One answer per probe of `platform_plan`, in the same order.
     pub platform_pages: Vec<SidePage> = []
+    /// Answers from the conventional OpenAPI addresses, in the order tried, stopping at a spec.
+    pub openapi_pages: Vec<SidePage> = []
     /// A robots.txt or sitemap request answered 429, and the CLI sent no more.
     pub side_rate_limited: bool = false
 }

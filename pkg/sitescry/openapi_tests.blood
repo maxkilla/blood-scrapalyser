@@ -1,0 +1,78 @@
+namespace sitescry
+
+priv fn spec_page(url: str, status: u16, text: str) -> SidePage {
+    SidePage { url: url.clone(), status, content_type: "application/json", text: text.clone(), gzip_ok: false }
+}
+
+test "the conventional spec addresses are tried on the page's origin" {
+    let urls = openapi_probe_urls("https://api.shop.test:8443/items/1?x=2")
+    assert urls.len() == 20
+    assert urls[0] == "https://api.shop.test:8443/openapi.json"
+    assert urls.contains("https://api.shop.test:8443/.well-known/openapi.json")
+    assert openapi_probe_urls("not a url").is_empty()
+}
+
+test "a json spec is recognised by its version and paths" {
+    let page = spec_page("https://shop.test/openapi.json", 200, "{\"openapi\":\"3.0.0\",\"info\":{\"title\":\"Shop\"},\"paths\":{\"/items\":{}}}")
+    assert openapi_version(page) is .Some("3.0.0")
+    assert is_openapi_spec(page)
+    let swagger = spec_page("https://shop.test/swagger.json", 200, " { \"swagger\" : \"2.0\", \"paths\": {} }")
+    assert openapi_version(swagger) is .Some("2.0")
+}
+
+test "json that is not a spec is not one" {
+    assert openapi_version(spec_page("u", 200, "{\"items\":[]}")) is .None
+    assert openapi_version(spec_page("u", 200, "{\"openapi\":\"3.0.0\"}")) is .None
+    assert openapi_version(spec_page("u", 200, "{\"paths\":{}}")) is .None
+    assert openapi_version(spec_page("u", 404, "{\"openapi\":\"3.0.0\",\"paths\":{}}")) is .None
+    assert openapi_version(spec_page("u", 200, "<html>openapi paths</html>")) is .None
+}
+
+test "a yaml spec is recognised too" {
+    let page = spec_page("https://shop.test/openapi.yaml", 200, "openapi: 3.1.0\ninfo:\n  title: Shop\npaths:\n  /items:\n    get: {}\n")
+    assert openapi_version(page) is .Some("3.1.0")
+    let quoted = spec_page("u", 200, "swagger: \"2.0\"\npaths: {}\n")
+    assert openapi_version(quoted) is .Some("2.0")
+    assert openapi_version(spec_page("u", 200, "openapi: 3.1.0\ninfo: {}\n")) is .None
+}
+
+test "the first spec wins and the misses are counted" {
+    let info = openapi_info([
+        spec_page("https://shop.test/openapi.json", 404, "no")
+        spec_page("https://shop.test/swagger.json", 200, "{\"swagger\":\"2.0\",\"paths\":{}}")
+    ])
+    assert info.found && info.url is .Some("https://shop.test/swagger.json") && info.version is .Some("2.0") && info.checked == 2
+    let none = openapi_info([spec_page("u", 404, "no")])
+    assert !none.found && none.url is .None && none.checked == 1
+    assert !openapi_info([]).found
+}
+
+test "a spec makes the verdict the documented api" {
+    let input = input_for(200, [], "<p>hello</p>")
+    input.openapi_pages = [spec_page("https://shop.test/openapi.json", 200, "{\"openapi\":\"3.0.0\",\"paths\":{}}")]
+    let r = scan(input)
+    let .Some(v) = r.verdict else { fail std.NotFound {} }
+    assert v.strategy == STRATEGY_API
+    assert v.reasons[0] == "use the documented API: an OpenAPI spec answers at /openapi.json (OpenAPI 3.0.0), no scraping needed"
+    assert render_text(r).contains("OpenAPI: spec at /openapi.json (OpenAPI 3.0.0)")
+    let .Some(spec) = r.openapi else { fail std.NotFound {} }
+    assert spec.found && spec.checked == 1
+}
+
+test "no spec leaves the verdict alone" {
+    let input = input_for(200, [], "<p>hello</p>")
+    input.openapi_pages = [spec_page("https://shop.test/openapi.json", 404, "no")]
+    let r = scan(input)
+    let .Some(v) = r.verdict else { fail std.NotFound {} }
+    assert v.strategy == STRATEGY_STATIC
+    assert !render_text(r).contains("OpenAPI:")
+}
+
+test "when several specs answer, the earliest address in the list wins" {
+    // The probes run all at once and answers keep list order, so this never flaps.
+    let info = openapi_info([
+        spec_page("https://shop.test/openapi.json", 200, "{\"openapi\":\"3.0.0\",\"paths\":{}}")
+        spec_page("https://shop.test/swagger.json", 200, "{\"swagger\":\"2.0\",\"paths\":{}}")
+    ])
+    assert info.found && info.url is .Some("https://shop.test/openapi.json") && info.checked == 2
+}

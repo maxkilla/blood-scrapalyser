@@ -15,7 +15,7 @@ priv fn pass_with(helper: str, url: str, shot: Option<str>) -> BrowserPass needs
     defer std.r#test.TempDir.close_quiet(move dir)
     let path = dir.join("helper.py")?
     std.sys.write_text(path, helper)?
-    browser_pass(url, 5.0, shot, .Some(path))
+    browser_pass(url, 5.0, shot, .Some(path), [url.clone()])
 }
 
 test "chrome's pass, through a stand-in helper" {

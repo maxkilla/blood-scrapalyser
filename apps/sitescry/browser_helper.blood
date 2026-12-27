@@ -347,9 +347,69 @@ def record_call(calls, response):
         if request.resource_type not in ("xhr", "fetch") or len(calls) >= MOST_CALLS:
             return
         calls.append({"method": request.method, "url": request.url.partition('#')[0][:2000], "status": response.status,
-                      "content_type": response.headers.get("content-type", "").split(";")[0].strip().lower()})
+                      "content_type": response.headers.get("content-type", "").split(";")[0].strip().lower(),
+                      "headers": [{"name": k.lower(), "value": v} for k, v in request.headers.items()]})
     except Exception:
         pass
+
+
+# Trackers and page furniture, and the hosted search backends whose answers are the site's
+# own data. The lists follow chetanty/machine_internet (Apache License 2.0).
+TRACKER_MARKS = ("google-analytics", "googletagmanager", "doubleclick", "facebook.net",
+                 "analytics", "tracking", "telemetry", "segment.io", "mixpanel", "amplitude",
+                 "hotjar", "intercom", "onetrust", "moatads", "pubmatic", "adnxs", "criteo",
+                 "taboola", "outbrain", "bidswitch", "scorecard", "quantserve", "adsystem",
+                 "cdn.jsdelivr", "unpkg.com", "cdnjs.cloudflare", "/cdn-cgi/",
+                 "challenges.cloudflare", "cloudflareinsights", "sentry.io", "newrelic",
+                 "nr-data", "datadoghq", "clarity.ms", "recaptcha")
+DATA_BACKENDS = ("algolia", "algolianet", "typesense")
+
+
+def brand(host):
+    """The second-to-last label of a host: api.tvmaze.com and tvmaze.com agree."""
+    parts = (host or "").lower().split(".")
+    return parts[-2] if len(parts) >= 2 else (host or "").lower()
+
+
+def saw_own_json(calls, page_url):
+    """Whether the page already called a JSON API of its own: its site's brand, or a hosted
+    search backend. Trackers do not count."""
+    own = brand(urlsplit(page_url).hostname)
+    for call in calls:
+        url = call["url"].lower()
+        if "json" not in call["content_type"] or any(mark in url for mark in TRACKER_MARKS):
+            continue
+        host_brand = brand(urlsplit(call["url"]).hostname)
+        if host_brand == own or host_brand in DATA_BACKENDS:
+            return True
+    return False
+
+
+# Tabs and buttons that reveal more of the page. Nothing that navigates away, submits a form
+# or solves a check: a scan reports the page it was given.
+INTERACT = ("[role='tab']", "[data-tab]", "[aria-expanded='false'][aria-controls]",
+            "button:not([type='submit']):not([disabled])")
+
+
+def interact(page, deadline):
+    """Clicks tabs and buttons so lazy parts load and their calls are seen. Only called once
+    the page has shown a JSON API of its own; on a server-rendered page clicking around
+    rarely changes that and can only wander off."""
+    for selector in INTERACT:
+        if monotonic() > deadline:
+            return
+        try:
+            elements = page.query_selector_all(selector)
+        except Exception:
+            continue
+        for element in elements[:5]:
+            if monotonic() > deadline:
+                return
+            try:
+                element.click(timeout=1500)
+                sleep(0.5)
+            except Exception:
+                pass
 
 
 def render(url, seconds, visible, profile=None, report=False, screenshot=None):
@@ -409,6 +469,9 @@ def render(url, seconds, visible, profile=None, report=False, screenshot=None):
                         raise Error("nothing more to load")
                     most = min(10_000, left() // 2)
                     page.wait_for_function(SCROLL, arg=most, timeout=min(most + 1000, left()))
+                    if report and saw_own_json(calls, address):
+                        interact(page, deadline)
+                        sleep(1)
                     scrolled = page.evaluate(CAPTURE)
                     if page.evaluate("performance.timeOrigin") == born:
                         html = scrolled

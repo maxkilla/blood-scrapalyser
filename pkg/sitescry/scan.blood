@@ -34,6 +34,7 @@ priv fn scan_facts(input: ScanInput) -> Report {
         antibot, cdn
         technology: .Some(detect_technology(input.final_url, input.headers, input.tree, input.html))
         platform_api: match platform_plan(input.final_url, input.headers, input.tree) { .Some(plan) => .Some(platform_api_info(plan, input.platform_pages)), .None => .None }
+        openapi: .Some(openapi_info(input.openapi_pages))
 
         client_redirect: detect_client_redirect(input.tree, input.final_url)
         js_required: .Some(detect_js_required(input.tree))

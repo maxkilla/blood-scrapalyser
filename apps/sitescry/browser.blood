@@ -31,7 +31,11 @@ priv fn helper_args(file: Option<str>) -> Vec<str> {
 
 /// One XHR or fetch call, as the helper's --report head lists it.
 @derive(std.Json)
-pub struct HelperCall { pub method: str, pub url: str, pub status: u16, pub content_type: str }
+pub struct HelperCall {
+    pub method: str, pub url: str, pub status: u16, pub content_type: str
+    /// The request headers the page sent: public-key names are read from these, then dropped.
+    pub headers: Vec<sitescry.HeaderEntry> = []
+}
 
 /// The first line the helper prints with --report.
 @derive(std.Json)
@@ -73,7 +77,7 @@ pub fn read_report(out: str) -> Option<(HelperHead, str)> {
 }
 
 /// The page opened in Chrome for a scan: whether it got through, and the calls it made.
-pub fn browser_pass(url: str, timeout_s: f64, shot: Option<str>, helper: Option<str>) -> BrowserPass needs { std.sys.Process } {
+pub fn browser_pass(url: str, timeout_s: f64, shot: Option<str>, helper: Option<str>, known_urls: Vec<str>) -> BrowserPass needs { std.sys.Process } {
     if browser_refusal(url) is .Some(why) { return failed_pass(why) }
     let seconds = std.num.max(1, timeout_s.ceil().to_u64())
     let args: Vec<str> = ["-P"]
@@ -92,10 +96,15 @@ pub fn browser_pass(url: str, timeout_s: f64, shot: Option<str>, helper: Option<
     let .Some((head, page)) = read_report(result.stdout) else { return failed_pass("the browser helper answered something that is not a report") }
     let headers: Vec<(str, str)> = [(h.name.clone(), h.value.trim()) for h in head.headers]
     let tree = html.parse_html(page)
-    let raw: Vec<sitescry.ObservedCall> = [sitescry.ObservedCall { method: c.method.clone(), url: c.url.clone(), status: c.status, content_type: c.content_type.clone(), first_party: false } for c in head.calls]
+    let raw: Vec<sitescry.RawCall> = [sitescry.RawCall {
+        method: c.method.clone(), url: c.url.clone(), status: c.status, content_type: c.content_type.clone()
+        headers: [(h.name.clone(), h.value.clone()) for h in c.headers]
+    } for c in head.calls]
+    let known = known_urls.clone()
+    known.push(head.url.clone())
     BrowserPass {
         attempt: sitescry.browser_attempt(head.status, headers, tree, page, head.settled)
-        calls: sitescry.observed_calls(head.url, raw)
+        calls: sitescry.observed_calls(head.url, known, raw)
         screenshot: head.screenshot
     }
 }

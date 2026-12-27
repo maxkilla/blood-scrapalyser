@@ -23,6 +23,8 @@ pub struct SideResults {
     pub child_parents: Vec<str> = []
     /// One answer per probe of the page's platform plan.
     pub platform: Vec<sitescry.SidePage> = []
+    /// Answers from the conventional OpenAPI addresses, stopping at a spec.
+    pub openapi: Vec<sitescry.SidePage> = []
     /// A side request answered 429: the rest were not sent.
     pub rate_limited: bool = false
 }
@@ -206,4 +208,22 @@ pub fn platform_probes(client: wire.Client, deadline_ns: u64, o: Options, plan: 
     needs { wire.Services, wire.Resolver, std.sys.Dns } {
     let .Some(p) = plan else { return [] }
     [probe_get(client, deadline_ns, o, probe.url, jar) for probe in p.probes]
+}
+
+/// The conventional OpenAPI addresses, all at once: one round trip, not twenty. Answers keep
+/// list order, so the earliest spec in the list wins and the report does not flap. Any 429 is
+/// reported, like the other side requests. Each answer goes through the same private-host and
+/// proxy guards as every side fetch.
+pub fn openapi_probes(client: wire.Client, deadline_ns: u64, o: Options, final_url: str, jar: net.CookieJar) -> (Vec<sitescry.SidePage>, bool)
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.tasks.Tasks } {
+    let urls = sitescry.openapi_probe_urls(final_url)
+    let pages = std.tasks.for_n_bounded(urls.len(), urls.len()) { i => side_fetch(client, deadline_ns, o, urls[i], jar, false, sitescry.OPENAPI_PEEK_BYTES) }
+    let limited = pages.any({ page => page.status == 429 })
+    (pages, limited)
+}
+
+/// Whether a platform plan's probes already found a working API, so no spec hunt is needed.
+pub fn platform_works(plan: Option<sitescry.PlatformPlan>, pages: Vec<sitescry.SidePage>) -> bool {
+    let .Some(p) = plan else { return false }
+    sitescry.platform_api_info(p, pages).endpoints.any({ e => e.works })
 }
