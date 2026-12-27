@@ -57,8 +57,12 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: OpenSSL from Homebrew, linked statically
+        # pkg/wire links -lssl from /opt/homebrew/lib, where the linker prefers a dylib. With every
+        # OpenSSL unlinked from there, it finds openssl@3's static libraries in LIBRARY_PATH.
         run: |
+          for f in $(brew list --formula | grep -E '^openssl(@|$)'); do brew unlink "$f" || true; done
           brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+          brew unlink openssl@3 || true
           ssl=$(brew --prefix openssl@3)
           mkdir -p /tmp/ssl-static
           ln -sf "$ssl/lib/libssl.a" "$ssl/lib/libcrypto.a" /tmp/ssl-static/
@@ -73,6 +77,8 @@ jobs:
           otool -L /tmp/scrapalyser
           if otool -L /tmp/scrapalyser | grep -Eiq "homebrew|openssl|libssl|libcrypto"; then echo "linked to a Homebrew library"; exit 1; fi
           /tmp/scrapalyser --version
+      - name: HTTPS with the system's certificates
+        run: /tmp/scrapalyser https://example.com/ --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['status']==200, d"
       - name: Integration test against a local site
         run: sh apps/scrapalyser/testdata/integration.sh
         env:
