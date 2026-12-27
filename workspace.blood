@@ -1,4 +1,4 @@
 Workspace {
     members: ["pkg/dom", "pkg/html", "pkg/regex", "pkg/verify", "pkg/selectors", "pkg/brotli", "pkg/h2", "pkg/encoding", "pkg/net", "pkg/suffix", "pkg/ssrf", "pkg/wire", "pkg/dump", "pkg/mcp", "pkg/sitescry", "apps/sitescry"]
-    toolchain: "0.0.23"
+    toolchain: "0.0.24"
 }

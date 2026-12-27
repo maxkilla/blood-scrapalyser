@@ -11,6 +11,11 @@
   `$SCRAPALYSER_BROWSER_HELPER`; the old names are still read when the new ones are unset.
 - The README is rewritten around what the tool does now.
 
+### Build
+- Built with Blood 0.0.24 (was 0.0.23): CI and the release workflow install the version pinned
+  in `workspace.blood`. The vendored `pkg/h2` copies two static HPACK buffers that 0.0.24's
+  stricter borrow check refused to hand out as views.
+
 ### Scanning
 - Platform APIs: on Shopify, WordPress, WooCommerce, Ghost, Drupal and Squarespace, the public
   JSON API is tried, and when it answers the verdict is `platform_api` ("use the platform API"),
