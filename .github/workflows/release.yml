@@ -65,7 +65,11 @@ jobs:
           name="sitescry-$GITHUB_REF_NAME-${{ matrix.target }}.tar.gz"
           cp /tmp/sitescry README.md CHANGELOG.md LICENSE LICENSE-vein NOTICE-vein "$dir"/
           tar -C "$dir" -czf "/tmp/$name" .
-          (cd /tmp && shasum -a 256 "$name" > "$name.sha256")
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd /tmp && sha256sum "$name" > "$name.sha256")
+          else
+            (cd /tmp && shasum -a 256 "$name" > "$name.sha256")
+          fi
       - uses: actions/upload-artifact@v5
         with:
           name: release-${{ matrix.target }}
