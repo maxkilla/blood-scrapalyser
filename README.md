@@ -1,18 +1,68 @@
 # sitescry
 
-**Can I scrape this page, and how?** Ask before you spend a browser, a proxy or an afternoon on a
-site. sitescry fetches the page the way a browser would, reads what came back, and answers with
-one strategy and the facts behind it. When you let it, it tries the page in Chrome too and says
-what happened there, so the verdict rests on evidence rather than on what the page looked like.
+[![CI](https://github.com/maxkilla/blood-scrapalyser/actions/workflows/ci.yml/badge.svg)](https://github.com/maxkilla/blood-scrapalyser/actions/workflows/ci.yml)
 
-One native binary, written in [Blood](https://github.com/anomalyco/blood), for the command line,
-pipelines and agents (it is also an MCP server). It began as a port of the Python
-[scrapalyser](https://github.com/codesme34/scrapalyser).
+sitescry fetches web pages and turns them into data, and tells you what got in the way. Point it
+at a URL and it reports antibot, CDN rules, block pages, login walls, robots.txt, sitemaps and
+rate limits, what the page is made of (framework, JavaScript need, embedded JSON, API endpoints,
+the platform's own JSON API, the site's search), and ends with one strategy for getting the data
+and the facts behind it. When you ask, it retries the page in headless Chrome and lets that
+result decide the verdict.
+
+It is the scraper too. `sitescry fetch` prints a page as HTML, visible text, DOM text, links,
+Markdown, an accessibility tree, or one JSON object with its title, text, headings, links,
+images, meta, JSON-LD and tables — all of it, or only the elements a CSS selector matches;
+`sitescry parse` does the same from HTML on standard input; `--search` runs a query through the
+site's own search and returns the result links; `fetch --browser` renders pages that need
+JavaScript. `sitescry mcp` serves scan, search and fetch to agents over the Model Context
+Protocol.
 
 ```text
 $ sitescry https://shop.example/store
 Strategy: use the platform API (use Shopify products.json at /products.json: it answers with JSON, no scraping needed)
 ```
+
+One native binary, written in [Blood](https://github.com/anomalyco/blood), for Linux x86-64 and
+macOS arm64. It began as a port of the Python
+[scrapalyser](https://github.com/codesme34/scrapalyser).
+
+## Contents
+
+- [Quick start](#quick-start)
+- [The verdict](#the-verdict)
+- [What a scan looks like](#what-a-scan-looks-like)
+- [What it checks](#what-it-checks)
+- [Proving the verdict](#proving-the-verdict)
+- [Many sites at once](#many-sites-at-once)
+- [Searching a site](#searching-a-site)
+- [Printing a page: fetch and parse](#printing-a-page-fetch-and-parse)
+- [For agents: the MCP server](#for-agents-the-mcp-server)
+- [Proxies and the private network](#proxies-and-the-private-network)
+- [All options](#all-options)
+- [JSON output](#json-output)
+- [Build from source](#build-from-source)
+- [Credits and license](#credits-and-license)
+
+## Quick start
+
+Each tagged release has a Linux x86-64 binary and an Apple silicon (arm64) macOS binary, each one
+file with the Chrome helper built in:
+
+```bash
+tar -xzf sitescry-vX.Y.Z-macos-arm64.tar.gz    # or ...-linux-x64.tar.gz
+sudo install sitescry /usr/local/bin/
+```
+
+The macOS binary has OpenSSL built in and needs no Homebrew. It isn't signed, so the first run may
+need `xattr -d com.apple.quarantine sitescry` after a download in a browser.
+
+Then scan a page:
+
+```bash
+sitescry https://example.com
+```
+
+To build from source instead, see [Build from source](#build-from-source).
 
 ## The verdict
 
@@ -301,19 +351,6 @@ The full report also has `final_url`, `redirects`, `timing`, `retry`, `blocking`
 `schema_version` goes up when a field is renamed or removed or changes meaning; a new field leaves
 it as it is.
 
-## Install
-
-Each tagged release has a Linux x86-64 binary and an Apple silicon (arm64) macOS binary, each one
-file with the Chrome helper built in:
-
-```bash
-tar -xzf sitescry-vX.Y.Z-macos-arm64.tar.gz    # or ...-linux-x64.tar.gz
-sudo install sitescry /usr/local/bin/
-```
-
-The macOS binary has OpenSSL built in and needs no Homebrew. It isn't signed, so the first run may
-need `xattr -d com.apple.quarantine sitescry` after a download in a browser.
-
 ## Build from source
 
 You need [Blood 0.0.24](https://github.com/anomalyco/blood), clang/lld, OpenSSL with its headers
@@ -345,3 +382,4 @@ MIT (see `LICENSE`). sitescry began as a Blood port of the MIT-licensed Python
 still builds on. `fetch`, `parse`, the page formats, the MCP message handling and the Chrome
 helper come from [Vein](https://github.com/ferdiunal/vein) and stay under the Apache License 2.0
 (`LICENSE-vein`, `NOTICE-vein`).
+
