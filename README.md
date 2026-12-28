@@ -1,6 +1,6 @@
 # sitescry
 
-[![CI](https://github.com/maxkilla/blood-scrapalyser/actions/workflows/ci.yml/badge.svg)](https://github.com/maxkilla/blood-scrapalyser/actions/workflows/ci.yml)
+[![CI](https://github.com/maxkilla/sitescry/actions/workflows/ci.yml/badge.svg)](https://github.com/maxkilla/sitescry/actions/workflows/ci.yml)
 
 sitescry fetches web pages and turns them into data, and tells you what got in the way. Point it
 at a URL and it reports antibot, CDN rules, block pages, login walls, robots.txt, sitemaps and
