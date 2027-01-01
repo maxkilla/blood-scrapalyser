@@ -40,12 +40,18 @@ pub fn main() -> u8 {
                 // When a proxy is used, the GuardedProxy layer protects targets while
                 // allowing the proxy's own host to be private. Without a proxy or with
                 // --allow-private-network, use the normal Guarded layer.
+                // Resolver.Remembered (from Vein 0.7.0) keeps a host's addresses for a minute, as Chrome does:
+                // the MCP server and a scan of many pages ask for the same few sites again and again. It sits
+                // around the guard, so it only knows addresses that passed it.
                 if o.allow_private {
-                    provide { wire.Services, wire.Resolver.System } { start(o) }
+                    provide { wire.Services, wire.Resolver.System, wire.Resolver.Remembered(wire.REMEMBER_NS) } { start(o) }
                 } else {
                     match o.proxy {
-                        .Some(p) => match try wire.Proxy.parse(p) { .Ok(px) => provide { wire.Services, GuardedProxy(px.host) } { start(o) }, .Err(_) => provide { wire.Services, Guarded } { start(o) } },
-                        .None => provide { wire.Services, Guarded } { start(o) }
+                        .Some(p) => match try wire.Proxy.parse(p) {
+                            .Ok(px) => provide { wire.Services, GuardedProxy(px.host), wire.Resolver.Remembered(wire.REMEMBER_NS) } { start(o) }
+                            .Err(_) => provide { wire.Services, Guarded, wire.Resolver.Remembered(wire.REMEMBER_NS) } { start(o) }
+                        }
+                        .None => provide { wire.Services, Guarded, wire.Resolver.Remembered(wire.REMEMBER_NS) } { start(o) }
                     }
                 }
             }
@@ -168,7 +174,7 @@ priv fn run(o: Options) -> u8
     let items: Vec<OutputItem> = []
     match move opened {
         .Err(e) => {
-            std.sys.Stdio.eprintln("sitescry: ${hide_password(e.message, o.proxy)}")
+            std.sys.Stdio.eprintln("sitescry: ${dump.plain(hide_password(e.message, o.proxy))}")
             return 1
         }
         .Ok(client) => {

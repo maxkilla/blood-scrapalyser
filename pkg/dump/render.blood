@@ -23,6 +23,12 @@ pub fn dump_named(name: str) -> Option<Dump> {
 /// Whether a dump reads the page as a reader would, so an error page or a verification page is a failure.
 pub fn reads_page(d: Dump) -> bool { d is .Json | .Markdown | .Accessibility }
 
+/// Whether `--main-content` can narrow this dump.
+pub fn takes_main_content(d: Dump) -> bool { d is .Text | .Json | .Markdown | .Accessibility }
+
+/// What a parsed page may be instead of the page: a check of the visitor by its words alone. For a warning.
+pub fn may_be_verification(t: dom.DomTree) -> bool { !is_verification(t) && sounds_like_verification(t) }
+
 /// A page that cannot be printed as asked. The message is for people.
 pub struct Error { pub message: str }
 
@@ -35,6 +41,10 @@ pub struct Options {
     pub select: Option<str> = .None
     /// Fail when nothing matches, before printing anything.
     pub require: Option<str> = .None
+    /// Leave out menus, side bars, headers and footers (Vein 0.7.0's `--main-content`).
+    pub main_content: bool = false
+    /// Chrome made the page and already marked what is off the screen.
+    pub is_rendered: bool = false
 }
 
 /// Longer addresses are left out.
@@ -93,16 +103,19 @@ pub fn render_page(body: [u8], content_type: Option<str>, url: std.url.Url, o: O
         if o.require is .Some(_) { fail dump_error("--require needs an HTML page") }
         let raw = encoding.decode_non_html(body, content_type)
         if o.dump is .Json {
-            if (try std.json.Value.parse(raw)) is .Ok(_) { return "$raw\n" }
+            if (try std.json.Value.parse(raw)) is .Ok(_) { return "${escape_controls(raw)}\n" }
             return json_line(DocumentText { title: "", text: raw })
         }
-        return raw
+        // A site that answers Markdown to `Accept: text/markdown` lands here too.
+        return if o.dump is .Text | .Markdown { plain(raw) } else { raw }
     }
     render_tree(html.parse_html(encoding.decode_response(body, content_type)), url, o)?
 }
 
 /// A parsed page printed as `o` asks.
-pub fn render_tree(t: dom.DomTree, url: std.url.Url, o: Options) -> str fails { Error } {
+pub fn render_tree(page: dom.DomTree, url: std.url.Url, o: Options) -> str fails { Error } {
+    // Marking what is hidden changes the tree, and the caller may keep its own.
+    let t = page.clone()
     if o.require is .Some(css) {
         match try selectors.query_selector(t, css) {
             .Err(_) => fail dump_error("--require has no valid selector")
@@ -110,15 +123,22 @@ pub fn render_tree(t: dom.DomTree, url: std.url.Url, o: Options) -> str fails { 
             .Ok(.Some(_)) => ()
         }
     }
-    let roots: Vec<dom.NodeId> = match o.select {
+    let selected: Vec<dom.NodeId> = match o.select {
         .Some(css) => selectors.query_selector_all(t, css) catch { selectors.SelectorError { .. } => fail dump_error("--select has no valid selector") }
         .None => [t.document()]
     }
     let base = if o.dump is .Links | .Markdown | .Json { document_base(t, url) } else { url.clone() }
     // This looks at the whole document, also when only a part of it will be printed.
-    if reads_page(o.dump) && (try selectors.query_selector(t, "#challenge-form")) is .Ok(.Some(_)) {
+    if reads_page(o.dump) && is_verification(t) {
         fail dump_error("the response is a verification page")
     }
+    if !o.is_rendered && o.dump is .Text | .Json | .Markdown | .Accessibility {
+        mark_unshown(mut t)
+        if o.select is .Some(_) { let _ = show_selected(mut t, selected) }
+    }
+    if o.main_content { set_hidden(mut t, furniture(t), true) }
+    let roots: Vec<dom.NodeId> = []
+    for id in selected { if !o.main_content || !is_below_hidden(t, id) { roots.push(id) } }
     if o.dump is .Json { return json_line(TitledPage { title: title_of(t), data: page_data(t, roots, url.text, base) }) }
     if o.dump is .Accessibility {
         let from: Vec<dom.NodeId> = if o.select is .Some(_) { roots.clone() } else { [] }
@@ -128,7 +148,7 @@ pub fn render_tree(t: dom.DomTree, url: std.url.Url, o: Options) -> str fails { 
     for id in roots {
         match o.dump {
             .Html => out.push(if o.select is .Some(_) { t.outer_html(id) } else { t.inner_html(id) })
-            .Text => out.push(visible_text(t, id))
+            .Text => out.push(plain(visible_text(t, id)))
             .Content => out.push(t.text_content(id))
             .Links => out.push(links_below(t, id, base) catch { selectors.SelectorError { .. } => fail dump_error("cannot read the links") })
             .Markdown => if !is_below_hidden(t, id) { out.push(markdown(t, id, base)) }

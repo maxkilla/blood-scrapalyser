@@ -180,7 +180,8 @@ pub fn new_request(url: std.url.Url, o: Options, jar: net.CookieJar, deadline_ns
     let cookies = jar.get_cookie_header(url)
     let added = try {
         browser_headers(mut request.headers, o.user_agent)?
-        if cookies != "" { request.headers.insert("Cookie", cookies)? }
+        // A server can set a cookie with bytes outside ASCII, and browsers send it back (Vein 0.8.0).
+        if cookies != "" { request.headers.insert_bytes("Cookie", std.bytes.of_str(cookies))? }
     }
     if added is .Err(_) { fail fetch_error("the User-Agent has a character that cannot be sent") }
     request
@@ -205,6 +206,27 @@ pub fn cookie_pairs(jar: net.CookieJar) -> Vec<(str, str)> needs { std.sys.Clock
 
 priv fn is_redirect(status: u16) -> bool { status == 301 || status == 302 || status == 303 || status == 307 || status == 308 }
 
+/// The first `Location`, with control characters and bytes outside ASCII written as `%XX`, as browsers
+/// follow it. `Headers.get` has nothing for a value that is not UTF-8. From Vein 0.8.0's `location_of`.
+pub fn location_of(headers: wire.Headers) -> Option<str> {
+    let all = headers.values("location")
+    if all.is_empty() { return .None }
+    let out: str = ""
+    for b in all[0] {
+        if b < ' ' && b != '\t' || b >= 0x7f { out.push("%${std.enc.hex_str_in([b], .Upper)}") } else { out.push_scalar(b.to_u32()) }
+    }
+    .Some(out)
+}
+
+/// What fetch --accept-markdown sends: the site's own Markdown first, its HTML otherwise.
+pub const ACCEPT_MARKDOWN: str = "text/markdown,text/html;q=0.9,application/xhtml+xml;q=0.9,*/*;q=0.8"
+
+/// Whether a site that was asked for Markdown may just have no page for that. One that wants a login
+/// or fewer requests gets no second request.
+pub fn refuses_markdown(status: u16) -> bool {
+    match status { 401 | 407 | 429 => false, n => n >= 400 && n < 500 }
+}
+
 /// Fetches `url_text`, following up to 20 redirects. Cookies go into and come from `jar`.
 pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: str, mut jar: net.CookieJar) -> Fetched
     needs { wire.Services, wire.Resolver, std.sys.Dns }
@@ -216,6 +238,7 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
     let started = std.sys.Clock.now()
     let hops: Vec<sitescry.Redirect> = []
     let retry: Option<sitescry.Retry> = .None
+    let asks_markdown = o.accept_markdown
     loop {
         if url.scheme != "http" && url.scheme != "https" { fail fetch_error("only http and https can be scanned, not ${url.scheme}") }
         refuse_private_host(o, url)?
@@ -226,6 +249,7 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
                 refuse_remote_resolved_target(o, url)?
             }
         let request = new_request(url, o, jar, deadline_ns, std.u64.MAX, MAX_BODY)?
+        if asks_markdown && (try request.headers.insert("Accept", ACCEPT_MARKDOWN)).is_err() { fail fetch_error("cannot ask for Markdown") }
         let sent_at = std.sys.Clock.now()
         let sent = try client.send(request)
         let answered_at = std.sys.Clock.now()
@@ -242,11 +266,15 @@ pub fn fetch_page(client: wire.Client, deadline_ns: u64, o: Options, url_text: s
                 }
                 // Through a plain HTTP proxy, a 407 is the proxy's own answer, not the site's.
                 if answer.status == 407 && o.proxy.is_some() { fail fetch_error(proxy_auth_message(o.proxy)) }
-                let location = answer.headers.get("location")
+                let location = location_of(answer.headers)
                 // A 429 with a short Retry-After is waited out and asked again, once, within the deadline.
                 let wait = sitescry.retry_wait_ms(answer.status, answer.headers.get("retry-after"))
                 let can_wait = match wait { .Some(ms) => retry.is_none() && remaining_ns(deadline_ns) > (ms + 1000) * 1_000_000, .None => false }
-                if can_wait && wait is .Some(ms) {
+                if asks_markdown && refuses_markdown(answer.status) {
+                    // The same page again, as HTML.
+                    asks_markdown = false
+                    next = .Some(url.clone())
+                } else if can_wait && wait is .Some(ms) {
                     std.sys.Clock.sleep(std.time.Duration { ns: (ms * 1_000_000).to_i64() })
                     retry = .Some(sitescry.Retry { status: answer.status, waited_ms: ms })
                     next = .Some(url.clone())

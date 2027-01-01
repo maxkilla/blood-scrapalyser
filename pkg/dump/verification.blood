@@ -1,0 +1,37 @@
+/// Telling a check of the visitor from the page that was asked for. Such a check often comes with status 200.
+namespace dump
+
+/// What only the pages of these services have. `sitescry-browser.py` waits for the same ones to go.
+priv const CHECKS: str = "#challenge-form, #challenge-error-text, #px-captcha, iframe[src*='_Incapsula_Resource'], iframe[src*='captcha-delivery.com']"
+
+/// A check has little text. In a longer page, the words below are what it is about.
+priv const MAX_CHECK: u64 = 1_000
+
+/// Whether the page is a check for sure.
+pub fn is_verification(t: dom.DomTree) -> bool {
+    if (try selectors.query_selector(t, CHECKS)) is .Ok(.Some(_)) { return true }
+    if short_page(t) is .None { return false }
+    let .Ok(scripts) = try selectors.query_selector_all(t, "script:not([src])") else { return false }
+    for id in scripts { if t.text_content(id).contains("_cf_chl_opt") { return true } }
+    false
+}
+
+/// Whether the words sound like a check. A short page of another kind can have them too, such as a form.
+pub fn sounds_like_verification(t: dom.DomTree) -> bool {
+    let .Some(text) = short_page(t) else { return false }
+    let title = std.text.lower(title_of(t))
+    for known in ["just a moment...", "attention required! | cloudflare", "access denied"] { if title == known { return true } }
+    let said = std.text.lower(text)
+    for words in ["verify you are human", "verify that you are human", "unusual traffic from your computer network", "robot olmadığınızı",
+        "insan olduğunuzu doğrula"] {
+        if said.contains(words) { return true }
+    }
+    false
+}
+
+/// The text of a page that has little.
+priv fn short_page(t: dom.DomTree) -> Option<str> {
+    let steps = 20 * MAX_CHECK
+    let text = read_text(t, t.document(), mut steps, .All)
+    if steps == 0 || text.len() > MAX_CHECK { .None } else { .Some(text) }
+}
