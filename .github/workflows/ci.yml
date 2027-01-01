@@ -32,6 +32,10 @@ jobs:
         run: sh apps/sitescry/testdata/integration.sh
         env:
           SITESCRY_BIN: /tmp/sitescry
+      - name: install.sh and the agent skill
+        run: sh tools/install-test.sh
+        env:
+          SITESCRY_BIN: /tmp/sitescry
       - name: Save the Linux binary
         uses: actions/upload-artifact@v5
         with:
@@ -77,6 +81,10 @@ jobs:
         run: /tmp/sitescry https://example.com/ --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['status']==200, d"
       - name: Integration test against a local site
         run: sh apps/sitescry/testdata/integration.sh
+        env:
+          SITESCRY_BIN: /tmp/sitescry
+      - name: install.sh and the agent skill
+        run: sh tools/install-test.sh
         env:
           SITESCRY_BIN: /tmp/sitescry
       - name: Put the Chrome helper next to the binary

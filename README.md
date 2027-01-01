@@ -64,6 +64,27 @@ sitescry https://example.com
 
 To build from source instead, see [Build from source](#build-from-source).
 
+### With an agent
+
+`install.sh` fetches the release binary for this machine, checks its SHA-256 and puts it in
+`~/.local/bin`. `--claude` also installs the agent skill in `~/.claude/skills` and registers the
+MCP server with Claude Code:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/maxkilla/sitescry/main/install.sh | sh -s -- --claude
+```
+
+- `--skill agents` puts the skill in `~/.agents/skills`, which Codex, Cursor, OpenCode, Gemini CLI
+  and others read; `--skill DIR` anywhere else. `--version vX.Y.Z` picks a release, `--bin-dir`
+  another folder, `--no-binary` the skill alone.
+- The skill, [`skills/sitescry`](skills/sitescry/SKILL.md), tells an agent when to scan, what to
+  do for each verdict and which report fields to read. `npx skills add maxkilla/sitescry` installs
+  it for any agent the [skills](https://github.com/vercel-labs/skills) CLI knows.
+- Other MCP clients take `{ "mcpServers": { "sitescry": { "command": "/path/to/sitescry",
+  "args": ["mcp"] } } }`; the script prints it with the real path.
+
+It needs a published release: until one is out, build from source.
+
 ## The verdict
 
 Every report ends in one of five strategies, with its reasons, most important first:

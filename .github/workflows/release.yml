@@ -64,6 +64,7 @@ jobs:
           dir=$(mktemp -d)
           name="sitescry-$GITHUB_REF_NAME-${{ matrix.target }}.tar.gz"
           cp /tmp/sitescry README.md CHANGELOG.md LICENSE LICENSE-vein NOTICE-vein "$dir"/
+          cp -R skills "$dir"/
           tar -C "$dir" -czf "/tmp/$name" .
           if command -v sha256sum >/dev/null 2>&1; then
             (cd /tmp && sha256sum "$name" > "$name.sha256")
