@@ -23,7 +23,7 @@ Install sitescry (https://github.com/maxkilla/sitescry).
 
 Usage: install.sh [options]
 
-  --version TAG     Release to install, such as v0.2.0 (default: the latest published release)
+  --version TAG     Release to install, such as v0.3.0 (default: the latest published release)
   --bin-dir DIR     Where the binary goes (default: ~/.local/bin)
   --skill WHERE     Also install the agent skill. WHERE is claude (~/.claude/skills),
                     agents (~/.agents/skills, read by Codex, Cursor, OpenCode, Gemini CLI and
@@ -89,7 +89,7 @@ case "$tag" in v[0-9]*) ;; *) tag="" ;; esac
 
 skill_src=""
 if [ "$BINARY" = 1 ]; then
-    [ -n "$tag" ] || die "no published release found at $RELEASES (or --version is not like v0.2.0). Build from source: https://github.com/$REPO#build-from-source"
+    [ -n "$tag" ] || die "no published release found at $RELEASES (or --version is not like v0.3.0). Build from source: https://github.com/$REPO#build-from-source"
     os=$(uname -s)
     arch=$(uname -m)
     case "$os/$arch" in

@@ -1,7 +1,7 @@
 /// Command-line options and proxy settings.
 namespace sitescryapp
 
-pub const VERSION: str = "0.2.0"
+pub const VERSION: str = "0.3.0"
 
 pub const USAGE: str = """
 Usage: sitescry <url> [url...] [options]
