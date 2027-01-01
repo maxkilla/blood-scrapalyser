@@ -12,9 +12,13 @@
 - The README is rewritten around what the tool does now.
 
 ### Build
-- Built with Blood 0.0.24 (was 0.0.23): CI and the release workflow install the version pinned
-  in `workspace.blood`. The vendored `pkg/h2` copies two static HPACK buffers that 0.0.24's
-  stricter borrow check refused to hand out as views.
+- Built with Blood 0.0.30 (was 0.0.23): CI and the release workflow install the version pinned
+  in `workspace.blood`. The vendored `pkg/h2` copies two static HPACK buffers that the stricter
+  borrow check refused to hand out as views, `pkg/wire` asks for `std.os.Libc` where it makes a
+  descriptor from a number, and `pkg/verify/conform.blood` is Blood 0.0.30's. Building for Apple
+  silicon now needs Clang 18+ or Apple Clang 17+.
+- The vendored Brotli package is `vein_brotli`, as in Vein 0.8.0, so that it can be linked beside
+  Blood's own `brotli`.
 
 ### Scanning
 - Platform APIs: on Shopify, WordPress, WooCommerce, Ghost, Drupal and Squarespace, the public
@@ -47,6 +51,12 @@
   to that site (`side_rate_limited`), and the verdict says to pace requests.
 - `--respect-robots`: `fetch` refuses, and `--search` skips, a page that robots.txt disallows.
 
+- Documented APIs: when no platform API answers, the conventional OpenAPI and Swagger addresses
+  (`/openapi.json`, `/swagger.json`, `/v3/api-docs` and 17 more) are tried all at once. A spec that
+  answers makes the verdict `platform_api` ("use the documented API: an OpenAPI spec answers at
+  ..."), with its version. Text line `OpenAPI:`, JSON `openapi: {found, url, version, checked}`. A
+  429 from them stops the side requests like any other.
+
 ### Scans
 - `--repeat N` scans each page N times, a second apart (the repeats fetch the page only), and
   reports whether the answer holds: `Repeat: 3 scans, blocked 2/3, verdict unstable (...)`, JSON
@@ -71,13 +81,48 @@
 - The XHR and fetch calls the page makes in Chrome go in `observed_api` (text line `Observed
   API:`), its own site first; first-party JSON endpoints are named in the verdict.
 - `--screenshot FILE` saves Chrome's window, in a scan with Chrome and with `fetch --browser`.
+- Each call in `observed_api` has a `kind`: `same_site` (by registrable domain or brand, the
+  redirect chain included), `data_backend` (a hosted search backend such as Algolia, queried from
+  the browser with a public key), `third_party` or `tracker`. Trackers are counted in the text line,
+  not listed. `replay_headers` and `replay_query` name the public keys the page sent on every call
+  to that host, which a direct call has to send too; their values stay out of the report.
+- In Chrome, once the page has shown a JSON API of its own, its tabs and buttons are clicked so
+  that lazy parts load and their calls are seen. Nothing navigates away, submits a form or touches
+  a check.
 
 ### fetch --browser
 - The Chrome helper is built into the binary and run with `python3 -c`: the binary alone is
   enough, with no `scrapalyser-browser.py` beside it. `$SCRAPALYSER_BROWSER_HELPER` still names
   another copy to run.
 
+### Pages (from Vein 0.7.0 and 0.8.0)
+- `fetch` and `parse` take `--main-content`: menus, side bars, headers and footers are left out, by
+  what HTML and ARIA say about the parts of a page. For text, JSON, Markdown and accessibility. The
+  MCP `fetch` tool takes `main_content`.
+- `fetch --accept-markdown` (with Markdown output) asks the site for Markdown of its own, and asks
+  again for HTML when it has no such page (a 4xx other than 401, 407 and 429).
+- Text that an inline style hides is left out of text, JSON, Markdown and accessibility, unless a
+  reader can open it (a closed section, a tab, an answer under its question) or such boxes hold most
+  of the text. `--select` prints what it names, hidden or not.
+- Verification pages are recognised by their structure (Cloudflare, HUMAN, Imperva and DataDome
+  markers, Cloudflare's challenge script on a short page), not only `#challenge-form`. A page whose
+  words only sound like a check gets a warning. When a site refuses `fetch` (403, 503, antibot or
+  verification), the message says that `fetch --browser` may help, if nothing the user set would be
+  lost in Chrome. The Chrome helper waits for the same markers to go.
+- Control characters from a page or a server can no longer change a terminal's colours or fake a
+  prompt: text, Markdown, links, messages and the scan's text report get a space for each, JSON
+  escapes U+007F to U+009F as well, and HTML loses them only when standard output is a terminal.
+- Cookies with bytes outside ASCII are sent back as browsers do, and a redirect to an address with
+  such bytes is followed with them written as `%XX`.
+- `fetch --respect-robots` allows nothing at a site whose robots.txt cannot be read (a 5xx or no
+  answer), as RFC 9309 says, and names the reason. A missing robots.txt still allows everything.
+- The HTTP client reads a `Retry-After` too large for a number as a very long pause, not as none.
+- Scans and the MCP server keep a host's addresses for a minute, as Chrome does. Only addresses that
+  passed the private-network guard are kept.
+
 ### Releases
+- The Linux binary is built for any x86-64 processor (`BLOOD_CPU=generic`); Blood's default needed
+  AVX2.
 - An Apple silicon macOS binary (`macos-arm64`) beside the Linux one, built on a macOS runner with
   OpenSSL linked statically. CI builds and tests it on every push.
 

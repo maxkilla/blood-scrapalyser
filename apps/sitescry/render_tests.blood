@@ -132,3 +132,12 @@ test "an error carries the schema version too" {
     let j = render_json([.Error { url: "https://x.test/", message: "timeout exceeded" }])
     assert j.contains("\"schema_version\": 1") && j.contains("\"error\": \"timeout exceeded\"")
 }
+
+test "control characters never reach a terminal or hide in JSON" {
+    let items: Vec<OutputItem> = [.Error { url: "https://b.test/", message: "the server said \u{1b}]0;owned\u{7}\r\nok\u{9b}" }]
+    let text = render_text(items)
+    assert !text.contains("\u{1b}") && !text.contains("\u{7}") && !text.contains("\r") && !text.contains("\u{9b}")
+    assert text.contains("the server said  ]0;owned \nok ")
+    let json = render_json(items)
+    assert json.contains("\\u001b") && json.contains("\\u009b") && !json.contains("\u{9b}")
+}

@@ -263,7 +263,7 @@ pub fn engines_line(attempts: Vec<EngineAttempt>) -> str {
     let parts: Vec<str> = []
     for a in attempts {
         let what = if a.passed { "passed" } else {
-            match a.blocking { .Some(b) => "refused: $b", .None => a.note ?? "failed" }
+            match a.blocking { .Some(b) => "refused: $b", .None => a.note.clone() ?? "failed" }
         }
         let status = if a.status == 0 { "" } else { " ${a.status}" }
         parts.push("${a.engine}$status ($what)")

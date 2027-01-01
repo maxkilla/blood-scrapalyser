@@ -21,7 +21,7 @@ pub fn serve_mcp(o: Options) -> u8
     needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
     match move open_client(o) {
         .Err(message) => {
-            std.sys.Stdio.eprintln("sitescry: ${hide_password(message, o.proxy)}")
+            std.sys.Stdio.eprintln("sitescry: ${dump.plain(hide_password(message, o.proxy))}")
             1
         }
         .Ok(client) => {
@@ -91,6 +91,10 @@ priv fn answer_to(mut server: mcp.Server, client: wire.Client, o: Options, line:
 
 priv fn text_arg(json: str, name: str) -> Option<str> fails { ToolError } {
     try { std.json.Cursor.new(json).opt_str(name)? } catch { std.json.Bad { .. } => fail tool_error("$name must be text") }
+}
+
+priv fn flag_arg(json: str, name: str) -> bool fails { ToolError } {
+    try { std.json.Cursor.new(json).opt_bool(name)? ?? false } catch { std.json.Bad { .. } => fail tool_error("$name must be true or false") }
 }
 
 priv fn required_text(json: str, name: str) -> str fails { ToolError } {
@@ -180,6 +184,8 @@ pub fn run_tool(client: wire.Client, o: Options, name: str, arguments: str) -> s
             let .Some(d) = dump.dump_named(format) else { fail tool_error("format must be html, text, content, links, json, markdown or accessibility") }
             asked.dump = d
             asked.select = text_arg(arguments, "select")?
+            asked.main_content = flag_arg(arguments, "main_content")?
+            if asked.main_content && !dump.takes_main_content(d) { fail tool_error("main_content needs markdown, text, json or accessibility") }
             let max = count_arg(arguments, "max_chars", DEFAULT_MAX_CHARS)?
             match fetch_rendered(client, asked, url) {
                 .Failed(message) => fail tool_error(message)
@@ -206,6 +212,6 @@ pub fn mcp_tools() -> Vec<mcp.Tool> {
     [
         reads("scan", "Scan a web page and report what a scraper would run into: blocking, antibot, CDN, technology, JavaScript, API endpoints, embedded data, robots.txt, sitemaps, rate limits and login walls, ending in verdict.strategy (platform_api, static_fetch, js_rendering, residential_ip or blocked) with its reasons and, on Shopify, WordPress, WooCommerce, Ghost, Drupal or Squarespace, which public API answered. Returns the report as JSON.", r#"{"type":"object","properties":{"url":{"type":"string","description":"The page, http or https"},"search":{"type":"string","description":"Also run these words through the site's own search"},"engine":{"type":"string","enum":["static","auto","browser"],"description":"static (default): plain fetch only. auto: also open the page in Chrome when the plain fetch is blocked or the page needs JavaScript. browser: always. Each try is in attempts, the page's XHR/fetch calls in observed_api, and Chrome's result decides the verdict. Needs Chrome and Playwright on the machine"}},"required":["url"]}"#)
         reads("search", "Find a site's own search (OpenSearch, schema.org SearchAction, a search form or the platform's usual path) from one of its pages, run a query through it and return the result links, with the page's verdict.", r#"{"type":"object","properties":{"url":{"type":"string","description":"A page of the site, often its home page"},"query":{"type":"string","description":"The words to search for"}},"required":["url","query"]}"#)
-        reads("fetch", "Fetch one page without a browser and return it as Markdown (default), text, the main content, links, JSON (title, text, headings, links, images, meta, JSON-LD and tables), the accessibility tree (role, name and ARIA states of each element) or HTML. JSON, Markdown and accessibility fail on an antibot page or an HTTP error.", r#"{"type":"object","properties":{"url":{"type":"string","description":"The page, http or https"},"format":{"type":"string","enum":["markdown","text","content","links","json","html","accessibility"],"description":"Default: markdown"},"select":{"type":"string","description":"CSS. Only the elements that match"},"max_chars":{"type":"integer","minimum":0,"description":"Characters to return, 0 for all. Default: 20000"}},"required":["url"]}"#)
+        reads("fetch", "Fetch one page without a browser and return it as Markdown (default), text, textContent, links, JSON (title, text, headings, links, images, meta, JSON-LD and tables), the accessibility tree (role, name and ARIA states of each element) or HTML. JSON, Markdown and accessibility fail on an antibot page or an HTTP error.", r#"{"type":"object","properties":{"url":{"type":"string","description":"The page, http or https"},"format":{"type":"string","enum":["markdown","text","content","links","json","html","accessibility"],"description":"Default: markdown"},"select":{"type":"string","description":"CSS. Only the elements that match"},"main_content":{"type":"boolean","description":"Leave out menus, side bars, headers and footers. Default: false"},"max_chars":{"type":"integer","minimum":0,"description":"Characters to return, 0 for all. Default: 20000"}},"required":["url"]}"#)
     ]
 }

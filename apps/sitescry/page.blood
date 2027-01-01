@@ -5,12 +5,27 @@ namespace sitescryapp
 pub const MAX_STDIN: u64 = 104_857_600
 
 priv fn dump_options(o: Options) -> dump.Options {
-    dump.Options { dump: o.dump, select: o.select.clone(), require: o.require.clone() }
+    dump.Options { dump: o.dump, select: o.select.clone(), require: o.require.clone(), main_content: o.main_content }
+}
+
+/// A message on standard error. It can repeat what a server or a page sent, so it loses its control
+/// characters first: they could change the terminal's colours or fake a prompt (Vein 0.7.0).
+priv fn say(message: str, o: Options) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("sitescry: ${dump.plain(hide_password(message, o.proxy))}")
 }
 
 priv fn page_failure(message: str, o: Options) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("sitescry: ${hide_password(message, o.proxy)}")
+    say(message, o)
     1
+}
+
+/// What to try when a site turned fetch away: Chrome, when nothing the user set would be lost there.
+/// For the end of a message.
+pub fn browser_advice(o: Options, url: str) -> str {
+    let .Ok(u) = try std.url.parse(url) else { return "" }
+    let is_plain = o.proxy is .None && o.cookies.is_empty() && o.cookie_file is .None && !o.allow_private && !o.accept_markdown && !o.respect_robots
+    if o.browser || !is_plain || u.scheme != "https" || !u.userinfo.is_empty() { return "" }
+    if o.mode is .Mcp { ". scan with engine auto opens it in Chrome" } else { ". fetch --browser opens it in Chrome" }
 }
 
 /// Prints or saves what was rendered.
@@ -20,7 +35,8 @@ priv fn deliver(text: str, o: Options) -> u8 needs { std.sys.Stdio, std.sys.Fs }
             if (try save(path, text)).is_err() { return page_failure("cannot write $path", o) }
             0
         }
-        .None => match try std.sys.Stdio.write_out(text) { .Ok(_) => 0, .Err(_) => 1 }
+        // A file or a program gets the page as it is; a terminal does not get its control characters.
+        .None => match try std.sys.Stdio.write_out(if std.sys.Stdio.is_tty(1) { dump.plain(text) } else { text }) { .Ok(_) => 0, .Err(_) => 1 }
     }
 }
 
@@ -39,6 +55,7 @@ pub fn fetch_rendered(client: wire.Client, o: Options, url: str) -> Rendered
     if o.respect_robots {
         let robots_url = match try std.url.parse(url) { .Ok(u) => "${origin_of(u)}/robots.txt", .Err(_) => return .Failed("this is not a URL: $url") }
         let page = side_get(client, deadline, o, robots_url, jar, true)
+        if robots_unread(page, url) is .Some(why) { return .Failed(why) }
         let found: Option<sitescry.SidePage> = if page.status == 200 { .Some(page) } else { .None }
         if robots_refusal(found, url) is .Some(why) { return .Failed(why) }
     }
@@ -52,12 +69,17 @@ pub fn fetch_rendered(client: wire.Client, o: Options, url: str) -> Rendered
     let blocked = sitescry.is_blocked(page.status, page.headers, page.tree, page.html)
     if blocked {
         let why = sitescry.diagnose(page.status, page.headers, page.tree, page.html).reason
-        if strict { return .Failed("the page is blocked by antibot ($why)") }
+        if strict { return .Failed("the page is blocked by antibot ($why)${browser_advice(o, url)}") }
         warning = .Some("the page is blocked by antibot ($why)")
     }
     if page.status >= 400 {
-        if strict && !blocked { return .Failed("the server answered ${page.status}") }
+        let is_refusal = page.status == 403 || page.status == 503
+        if strict && !blocked { return .Failed("the server answered ${page.status}${if is_refusal { browser_advice(o, url) } else { "" }}") }
         if !strict && warning.is_none() { warning = .Some("the server answered ${page.status}") }
+    }
+    // Words alone are not enough to fail on: a short form can have them too.
+    if strict && warning.is_none() && dump.is_html(page.content_type) && dump.may_be_verification(page.tree) {
+        warning = .Some("this may be a check of the visitor and not the page${browser_advice(o, url)}")
     }
     let rendered = if dump.is_html(page.content_type) {
         try dump.render_tree(page.tree, page.final_url, dump_options(o))
@@ -65,7 +87,8 @@ pub fn fetch_rendered(client: wire.Client, o: Options, url: str) -> Rendered
         try dump.render_page(page.body.view_of(), page.content_type, page.final_url, dump_options(o))
     }
     match rendered {
-        .Err(e) => .Failed(e.message.clone())
+        // A verification page found by its structure: say what may help.
+        .Err(e) => .Failed(if e.message == "the response is a verification page" { "${e.message}${browser_advice(o, url)}" } else { e.message.clone() })
         .Ok(text) => .Page { text: text.clone(), warning }
     }
 }
@@ -93,7 +116,7 @@ pub fn fetch_dump(o: Options) -> u8
             match fetch_rendered(client, o, o.urls[0]) {
                 .Failed(message) => page_failure(message, o)
                 .Page { text, warning } => {
-                    if warning is .Some(w) { std.sys.Stdio.eprintln("sitescry: ${hide_password(w, o.proxy)}") }
+                    if warning is .Some(w) { say(w, o) }
                     deliver(text, o)
                 }
             }

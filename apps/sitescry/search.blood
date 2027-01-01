@@ -61,3 +61,11 @@ pub fn robots_refusal(robots: Option<sitescry.SidePage>, url: str) -> Option<str
     let rule = match rb.rule { .Some(r) => " ($r)", .None => "" }
     .Some("robots.txt disallows ${rb.path ?? url}$rule, and --respect-robots is set")
 }
+
+/// Why --respect-robots allows nothing at the site of `url`: its robots.txt could not be read. RFC 9309 2.3.1.2:
+/// a server that cannot answer allows nothing, and none at all (4xx) allows everything. Vein 0.8.0 says why too.
+pub fn robots_unread(page: sitescry.SidePage, url: str) -> Option<str> {
+    let host = match try std.url.parse(url) { .Ok(u) => u.host.clone(), .Err(_) => url.clone() }
+    let why = if page.status == 0 { "it could not be fetched" } else if page.status >= 500 { "the server answered ${page.status}" } else { return .None }
+    .Some("robots.txt of $host cannot be read ($why), so --respect-robots allows nothing there")
+}

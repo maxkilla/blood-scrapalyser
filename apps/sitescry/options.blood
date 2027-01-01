@@ -65,6 +65,9 @@ Page options, for fetch and parse:
   --markdown                the page as Markdown. Same as --dump markdown
   --accessibility           the accessibility tree: role, name, ARIA states and tabindex
                             of each element. Same as --dump accessibility
+  --main-content            leave out menus, side bars, headers and footers, by what HTML
+                            and ARIA say about the parts of the page. For text, json,
+                            markdown and accessibility
   --select CSS              print only the elements that match
   --require CSS             fail before printing if no element matches
   --output FILE, -o FILE    write to FILE instead of standard output
@@ -74,10 +77,13 @@ Page options, for fetch and parse:
   --show-browser            like --browser, in a window, to pass a verification by hand
   --screenshot FILE         with --browser, also save a PNG of Chrome's window to FILE
   --respect-robots          fetch only: refuse a page that robots.txt disallows
+  --accept-markdown         fetch only, with markdown: ask the site for Markdown of its own,
+                            and for HTML if it refuses
   fetch also takes --proxy, --timeout, --user-agent, --cookie, --cookies and
   --allow-private-network.
   JSON, Markdown and accessibility treat HTTP errors and antibot pages as failures; the other
-  formats print the page and warn.
+  formats print the page and warn. Text hidden by an inline style is left out, unless a
+  reader can open it. Control characters from a page never reach a terminal.
 
 Exit status: 0 on success, 1 on failure, 2 for a command line error, 3 when
 --fail-if-blocked is given and a page is blocked (a failure still gives 1).
@@ -106,6 +112,10 @@ pub struct Options {
     pub dump: dump.Dump = .Html
     pub select: Option<str> = .None
     pub require: Option<str> = .None
+    /// --main-content: menus, side bars, headers and footers left out.
+    pub main_content: bool = false
+    /// fetch --accept-markdown: ask for the site's own Markdown first.
+    pub accept_markdown: bool = false
     pub output: Option<str> = .None
     pub json: bool = false
     /// What to search the site for.
@@ -167,6 +177,7 @@ priv fn takes_value(flag: str) -> bool {
 /// Options that only fetch and parse take, and those that only a scan takes.
 priv fn page_only(flag: str) -> bool {
     flag == "--dump" || flag == "--markdown" || flag == "--accessibility" || flag == "--browser" || flag == "--show-browser" || flag == "--select" || flag == "--require" || flag == "--output"
+        || flag == "--main-content" || flag == "--accept-markdown"
 }
 priv fn scan_only(flag: str) -> bool {
     flag == "--search" || flag == "--save" || flag == "--save-dir" || flag == "--workers" || flag == "--fail-if-blocked" || flag == "--urls-from" || flag == "--ndjson" || flag == "--repeat"
@@ -235,6 +246,8 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                 "--markdown" => o.dump = .Markdown
                 "--accessibility" => o.dump = .Accessibility
                 "--browser" => o.browser = true
+                "--main-content" => o.main_content = true
+                "--accept-markdown" => o.accept_markdown = true
                 "--show-browser" => { o.browser = true; o.show_browser = true }
                 "--dump" => {
                     let .Some(d) = dump.dump_named(v) else { fail usage("--dump takes html, text, content, links, json, markdown or accessibility") }
@@ -310,6 +323,13 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
         }
         if o.urls[0] == "-" { fail usage("give the page's URL; parse reads the HTML from standard input") }
         if o.screenshot.is_some() && !o.browser { fail usage("--screenshot needs --browser: only Chrome draws the page") }
+        if o.main_content && !dump.takes_main_content(o.dump) { fail usage("--main-content needs text, json, markdown or accessibility output") }
+        if o.accept_markdown {
+            if o.mode is .Parse { fail usage("--accept-markdown is for fetch, which asks the site") }
+            if o.browser { fail usage("--accept-markdown cannot be used with --browser: Chrome asks for HTML") }
+            if !(o.dump is .Markdown) { fail usage("--accept-markdown needs markdown output") }
+            if o.select is .Some(_) || o.require is .Some(_) { fail usage("--accept-markdown cannot be used with --select or --require, which need HTML") }
+        }
     }
     if o.mode is .Scan && !(o.engine is .Static) {
         // --allow-private-network stays for the plain fetch: Chrome opens public HTTPS pages only, and says so.

@@ -32,6 +32,9 @@ PAGES = {
   "/products.json?limit=1": (200, {"Content-Type": "application/json; charset=utf-8"}, b'{"products":[{"id":1,"title":"Fig candle"}]}'),
   "/bounce": (200, {"Content-Type": "text/html"}, b'<html><head><meta http-equiv="refresh" content="0; url=/cdn"></head><body>Moved.</body></html>'),
   "/jsbounce": (200, {"Content-Type": "text/html"}, b'<html><body><p>One moment...</p><script>window.location.href = "/shop";</script></body></html>'),
+  "/hidden": (200, {"Content-Type": "text/html"},
+        b'<html><body><main><h1>Seen</h1><p>Shown text, long enough to be the page.</p><p style="display: none">Secret text</p>'
+        b'<p>Ring \x1b]0;owned\x07bell</p></main></body></html>'),
   "/blocked": (403, {"Content-Type": "text/html", "cf-ray": "8abc-SJC", "Server": "cloudflare"}, b"<title>Attention Required!</title>error code: 1020"),
 }
 LIMITED = {}
@@ -50,6 +53,17 @@ class H(http.server.BaseHTTPRequestHandler):
             body = ('<html><body><nav><a href="/shop">Shop home</a></nav><main><h1>Results</h1><ul>%s</ul>'
                     '<a href="/find?q=x&page=2">Next</a></main><footer><a href="/about">About us</a></footer></body></html>' % links).encode()
             self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.wfile.write(body); return
+        if p in ('/docs', '/nomd'):
+            # /docs answers Markdown of its own to who asks for it; /nomd has no such page (406).
+            wants = 'text/markdown' in (self.headers.get('Accept') or '')
+            if wants and p == '/nomd':
+                self.send_response(406); self.send_header("Content-Length", "0"); self.end_headers(); return
+            if wants:
+                body, kind = b'# Docs\n\nThe site\'s own Markdown.\n', 'text/markdown; charset=utf-8'
+            else:
+                body, kind = b'<html><body><h1>Docs</h1><p>The HTML page.</p></body></html>', 'text/html'
+            self.send_response(200); self.send_header("Content-Type", kind); self.send_header("Content-Length", str(len(body)))
             self.end_headers(); self.wfile.write(body); return
         if p == '/members':
             if 'session=letmein' in (self.headers.get('Cookie') or ''):

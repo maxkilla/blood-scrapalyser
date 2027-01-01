@@ -306,6 +306,22 @@ printf '%s\n' "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); asse
 out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --markdown --select main)
 echo "$out" | grep -qx "# Results" || fail "fetch markdown heading: $out"
 echo "$out" | grep -q "\[pads front\]($base/p/1)" || fail "fetch markdown link: $out"
+# From Vein 0.7.0: --main-content, text an inline style hides, control characters, --accept-markdown.
+out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --dump text --main-content)
+echo "$out" | grep -q "pads front" && ! echo "$out" | grep -q "Shop home" && ! echo "$out" | grep -q "About us" || fail "fetch --main-content: $out"
+out=$("$bin" fetch "$base/find?q=pads" --allow-private-network --dump text)
+echo "$out" | grep -q "Shop home" || fail "fetch text keeps the menu without --main-content: $out"
+out=$("$bin" fetch "$base/hidden" --allow-private-network --dump text)
+echo "$out" | grep -q "Shown text" && ! echo "$out" | grep -q "Secret text" || fail "fetch leaves out hidden text: $out"
+printf '%s' "$out" | python3 -c "import sys; d=sys.stdin.buffer.read(); assert b'\x1b' not in d and b'\x07' not in d and b'Ring  ]0;owned bell' in d, d" || fail "fetch text without control characters: $out"
+out=$("$bin" fetch "$base/hidden" --allow-private-network --dump text --select "p[style]")
+echo "$out" | grep -q "Secret text" || fail "fetch --select prints what it names, hidden or not: $out"
+out=$("$bin" fetch "$base/docs" --allow-private-network --markdown --accept-markdown)
+echo "$out" | grep -q "The site's own Markdown." || fail "fetch --accept-markdown: $out"
+out=$("$bin" fetch "$base/docs" --allow-private-network --markdown)
+echo "$out" | grep -q "The HTML page." || fail "fetch markdown without --accept-markdown: $out"
+out=$("$bin" fetch "$base/nomd" --allow-private-network --markdown --accept-markdown)
+echo "$out" | grep -q "The HTML page." || fail "fetch --accept-markdown falls back to HTML: $out"
 set +e
 "$bin" fetch "$base/shop" --allow-private-network --require table >/dev/null 2>&1; [ $? -eq 1 ] || fail "fetch require exit code"
 "$bin" fetch "$base/blocked" --allow-private-network --markdown >/dev/null 2>&1; [ $? -eq 1 ] || fail "fetch blocked markdown exit code"

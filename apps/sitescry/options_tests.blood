@@ -220,3 +220,44 @@ test "engines and screenshots" {
     // $SITESCRY_PROXY would send the plain fetch one way and Chrome another.
     assert (try parse(["https://a.test", "--try-browser"], .Some("http://p.test:8080"), "UA")).is_err()
 }
+
+test "main content and the site's own Markdown, from Vein 0.7.0" {
+    assert run_of(["fetch", "https://a.test", "--markdown", "--main-content"])?.main_content
+    assert run_of(["parse", "https://a.test", "--dump", "text", "--main-content"])?.main_content
+    assert refused(["fetch", "https://a.test", "--main-content"]) && refused(["fetch", "https://a.test", "--dump", "links", "--main-content"])
+    assert refused(["https://a.test", "--main-content"])
+    assert run_of(["fetch", "https://a.test", "--markdown", "--accept-markdown"])?.accept_markdown
+    let cases: Vec<Vec<str>> = [["fetch", "https://a.test", "--accept-markdown"], ["parse", "https://a.test", "--markdown", "--accept-markdown"],
+        ["fetch", "https://a.test", "--markdown", "--accept-markdown", "--select", "main"], ["fetch", "https://a.test", "--markdown", "--accept-markdown", "--browser"],
+        ["https://a.test", "--accept-markdown"]]
+    for args in cases { assert refused(args) }
+}
+
+test "a site asked for Markdown is asked again for HTML only when it has no such page" {
+    for status in [400u16, 403, 404, 406, 415] { assert refuses_markdown(status) }
+    for status in [200u16, 301, 401, 407, 429, 500, 503] { assert !refuses_markdown(status) }
+}
+
+test "a robots.txt that cannot be read allows nothing under --respect-robots" {
+    let page = sitescry.SidePage { url: "https://a.test/robots.txt", status: 503, content_type: "", text: "", gzip_ok: false }
+    assert robots_unread(page, "https://a.test/x") is .Some("robots.txt of a.test cannot be read (the server answered 503), so --respect-robots allows nothing there")
+    assert robots_unread(sitescry.SidePage { status: 0, ..page.clone() }, "https://a.test/x") is .Some("robots.txt of a.test cannot be read (it could not be fetched), so --respect-robots allows nothing there")
+    assert robots_unread(sitescry.SidePage { status: 404, ..page.clone() }, "https://a.test/x") is .None
+    assert robots_unread(sitescry.SidePage { status: 200, ..page.clone() }, "https://a.test/x") is .None
+}
+
+test "a redirect with bytes outside ASCII is followed as browsers do" {
+    let h = wire.Headers.new()
+    h.insert_bytes("Location", b"/caf\xc3\xa9?q=\xff")?
+    assert location_of(h) is .Some("/caf%C3%A9?q=%FF")
+    assert location_of(wire.Headers.new()) is .None
+}
+
+test "fetch says when Chrome may get past a refusal" {
+    let o = run_of(["fetch", "https://a.test", "--markdown"])?
+    assert browser_advice(o, "https://a.test/") == ". fetch --browser opens it in Chrome"
+    assert browser_advice(o, "http://a.test/") == ""
+    assert browser_advice(run_of(["fetch", "https://a.test", "--markdown", "--cookie", "a=b"])?, "https://a.test/") == ""
+    assert browser_advice(run_of(["fetch", "https://a.test", "--markdown", "--proxy", "http://p.test:1"])?, "https://a.test/") == ""
+    assert browser_advice(Options { mode: .Mcp }, "https://a.test/") == ". scan with engine auto opens it in Chrome"
+}

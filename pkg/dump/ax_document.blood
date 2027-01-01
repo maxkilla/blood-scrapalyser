@@ -113,7 +113,7 @@ pub fn accessibility_tree(tree: dom.DomTree, url: std.url.Url, roots: Vec<dom.No
 
 priv const MAX_NAME: u64 = 80
 
-priv fn quoted(text: str) -> str { std.json.encode(text) }
+priv fn quoted(text: str) -> str { escape_controls(std.json.encode(text)) }
 
 priv fn has_attribute(t: dom.DomTree, id: dom.NodeId, name: str) -> bool {
     match t.node(id) { .Some(n) => n.get_attribute(name) is .Some(_), .None => false }

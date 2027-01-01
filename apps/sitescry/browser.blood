@@ -132,7 +132,8 @@ pub fn browser_dump(o: Options) -> u8 needs { std.sys.Process, std.sys.Fs, std.s
     let .Ok(final_url) = try std.url.parse(result.stdout[..end]) else { return page_failure("the browser returned an address that is not a URL", o) }
     if final_url.scheme != "https" || !final_url.userinfo.is_empty() { return page_failure("the browser ended up at an address that is not public HTTPS", o) }
     let body = std.bytes.of_str(result.stdout[end + 1..])
-    match try dump.render_page(body.view_of(), .Some("text/html; charset=utf-8"), final_url, dump_options(o)) {
+    // Chrome's helper has marked what the page keeps off the screen already.
+    match try dump.render_page(body.view_of(), .Some("text/html; charset=utf-8"), final_url, dump.Options { is_rendered: true, ..dump_options(o) }) {
         .Err(e) => page_failure(e.message, o)
         .Ok(text) => deliver(text, o)
     }
