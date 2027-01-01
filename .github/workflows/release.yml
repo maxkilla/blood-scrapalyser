@@ -48,7 +48,13 @@ jobs:
         run: python3 -I tools/embed-browser-helper.py --check
       - run: blood check
       - run: blood test pkg/sitescry pkg/suffix pkg/dump pkg/mcp apps/sitescry
+      # Blood builds for x86-64-v3 by default, which needs AVX2. The Linux release runs on any
+      # x86-64 processor, as Vein 0.7.0's does. On Apple silicon the default (apple-m1) already runs
+      # on every Mac with that chip.
       - run: blood build sitescryapp.main -o /tmp/sitescry
+        if: runner.os == 'macOS'
+      - run: BLOOD_CPU=generic blood build sitescryapp.main -o /tmp/sitescry
+        if: runner.os == 'Linux'
       - name: The macOS binary needs no Homebrew library
         if: runner.os == 'macOS'
         run: |
