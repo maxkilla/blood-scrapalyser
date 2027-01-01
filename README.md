@@ -246,22 +246,30 @@ sitescry fetch 'https://shop.example/search?q=pads' --select 'main a' --dump lin
 sitescry fetch https://shop.example/ --json         # title, text, headings, links, images, meta, JSON-LD, tables
 sitescry parse https://shop.example/ --require h1 --markdown < page.html
 sitescry fetch https://app.example/catalogue --browser --markdown
+sitescry fetch https://blog.example/post --markdown --main-content     # without menus, side bars, header, footer
+sitescry fetch https://docs.example/guide --markdown --accept-markdown # the site's own Markdown, if it has some
 ```
 
 | Page option | What it does |
 |---|---|
 | `--dump html\|text\|content\|links\|json\|markdown\|accessibility` | Parsed HTML (default), visible text, DOM `textContent`, links, JSON, Markdown or the accessibility tree |
 | `--json`, `--markdown`, `--accessibility` | Short for the `--dump` value of the same name |
-| `--select CSS` | Print only the elements that match |
+| `--main-content` | Leave out menus, side bars, headers and footers, by what HTML and ARIA say about the parts of the page. For text, JSON, Markdown and accessibility |
+| `--select CSS` | Print only the elements that match, even ones an inline style hides |
 | `--require CSS` | Fail before printing if no element matches |
 | `--output FILE`, `-o FILE` | Write to a file |
 | `--browser` | `fetch` only: open the page in Chrome without a window and print the DOM it built |
 | `--show-browser` | Like `--browser`, in a window, to pass a verification by hand |
 | `--screenshot FILE` | With `--browser`, also save a PNG of Chrome's window |
-| `--respect-robots` | `fetch` only: refuse a page that robots.txt disallows |
+| `--respect-robots` | `fetch` only: refuse a page that robots.txt disallows, and every page when robots.txt cannot be read (a 5xx or no answer) |
+| `--accept-markdown` | `fetch` only, with Markdown: ask the site for Markdown of its own (`Accept: text/markdown`), and for HTML if it has no such page |
 
-JSON, Markdown and accessibility treat an HTTP error or an antibot page as a failure (exit 1); the
-other formats print the page and warn on standard error.
+JSON, Markdown and accessibility treat an HTTP error, an antibot page or a verification page as a
+failure (exit 1); the other formats print the page and warn on standard error. A page that only
+sounds like a check of the visitor gets a warning. Text that an inline style hides is left out
+unless a reader can open it. Control characters from a page or a server never reach a terminal:
+text, Markdown, links and messages get a space for each, JSON escapes them, and HTML loses them
+only when standard output is a terminal.
 
 ## For agents: the MCP server
 
@@ -277,10 +285,11 @@ browser on a site.
 |---|---|---|
 | `scan` | `url`, optional `search`, `engine` (`static` by default, `auto`, `browser`) | The JSON report, ending in `verdict.strategy` with its reasons |
 | `search` | `url`, `query` | The site's own search results, with the page's verdict |
-| `fetch` | `url`, optional `format` (`markdown` by default, `text`, `content`, `links`, `json`, `accessibility`, `html`), `select`, `max_chars` (20000 by default, 0 for all) | The page without a browser |
+| `fetch` | `url`, optional `format` (`markdown` by default, `text`, `content`, `links`, `json`, `accessibility`, `html`), `select`, `main_content` (`false` by default), `max_chars` (20000 by default, 0 for all) | The page without a browser |
 
 `mcp` takes `--proxy`, `--timeout`, `--user-agent`, `--cookie`, `--cookies` and
-`--allow-private-network`, which apply to every call.
+`--allow-private-network`, which apply to every call. It keeps the addresses of a host for a
+minute, as Chrome does, since an agent asks for the same few sites again and again.
 
 ## Proxies and the private network
 
@@ -353,7 +362,8 @@ it as it is.
 
 ## Build from source
 
-You need [Blood 0.0.24](https://github.com/anomalyco/blood), clang/lld, OpenSSL with its headers
+You need [Blood 0.0.30](https://github.com/anomalyco/blood), clang/lld (Clang 18+ or Apple
+Clang 17+ on Apple silicon), OpenSSL with its headers
 (Homebrew `openssl@3` on macOS, `libssl-dev` on Debian and Ubuntu) and Python 3 for the
 integration test.
 
@@ -380,6 +390,8 @@ copy built into the binary; `$SITESCRY_BROWSER_HELPER` can name another copy to 
 MIT (see `LICENSE`). sitescry began as a Blood port of the MIT-licensed Python
 [scrapalyser](https://github.com/codesme34/scrapalyser), whose detection rules and test cases it
 still builds on. `fetch`, `parse`, the page formats, the MCP message handling and the Chrome
-helper come from [Vein](https://github.com/ferdiunal/vein) and stay under the Apache License 2.0
-(`LICENSE-vein`, `NOTICE-vein`).
+helper come from [Vein](https://github.com/ferdiunal/vein) (last taken from Vein 0.8.0) and stay
+under the Apache License 2.0 (`LICENSE-vein`, `NOTICE-vein`). The OpenAPI addresses, the tracker
+and hosted-backend lists and the public-key rules of `observed_api` follow
+[machine_internet](https://github.com/chetanty/machine_internet) (Apache License 2.0).
 

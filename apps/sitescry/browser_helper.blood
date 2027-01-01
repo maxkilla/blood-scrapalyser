@@ -11,7 +11,7 @@ With --report, the first line is JSON instead of the address: the address, the s
 XHR and fetch calls the page made, and whether the page settled. A refused page is then reported, not an
 error. --screenshot writes a PNG of the window.
 
-Vein's apps/vein/vein-browser.py (https://github.com/ferdiunal/vein, commit 69159ebe), Apache License 2.0,
+Vein's apps/vein/vein-browser.py (https://github.com/ferdiunal/vein, commit afcb3d7, Vein 0.8.0), Apache License 2.0,
 with its messages renamed. It needs Python 3.11+, Playwright for Python and Google Chrome.
 """
 import ipaddress
