@@ -52,11 +52,14 @@ tar -C "$pkg" -czf "$work/root/releases/download/$tag/$name" .
 mkdir -p "$work/root/raw/main"
 cp -R "$repo/skills" "$work/root/raw/main/"
 
-python3 -I "$repo/tools/fake-releases.py" "$work/root" "$tag" "$work/port" &
+python3 -I "$repo/tools/fake-releases.py" "$work/root" "$tag" "$work/port" 2> "$work/server.log" &
 server=$!
 i=0
 while [ ! -f "$work/port" ]; do
-    i=$((i + 1)); [ $i -lt 100 ] || { echo "install-test: the stand-in server did not start"; exit 1; }
+    if ! kill -0 "$server" 2>/dev/null; then
+        echo "install-test: the stand-in server stopped:"; cat "$work/server.log"; exit 1
+    fi
+    i=$((i + 1)); [ $i -lt 600 ] || { echo "install-test: the stand-in server did not start in 60 s"; cat "$work/server.log"; exit 1; }
     sleep 0.1
 done
 base="http://127.0.0.1:$(cat "$work/port")"
