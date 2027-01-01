@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.2.0
+## Unreleased
 
 ### Agents
 - An agent skill, `skills/sitescry`: when to scan a site, what to do for each verdict, the
@@ -10,6 +10,8 @@
   SHA-256, and with `--skill` or `--claude` the skill and the MCP server in Claude Code. CI tests it
   against a local stand-in for GitHub releases (`tools/install-test.sh`), and checks that the skill
   names every MCP tool the binary serves.
+
+## v0.2.0
 
 ### Renamed to sitescry
 - The tool is now **sitescry**: the binary, the help and version output, the MCP server's name,
