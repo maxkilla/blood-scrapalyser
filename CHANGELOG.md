@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Agents
+- An agent skill, `skills/sitescry`: when to scan a site, what to do for each verdict, the
+  commands and MCP tools, and the report fields to read (`references/report.md`). Release
+  archives carry it.
+- `install.sh` installs the release binary for Linux x86-64 or Apple silicon after checking its
+  SHA-256, and with `--skill` or `--claude` the skill and the MCP server in Claude Code. CI tests it
+  against a local stand-in for GitHub releases (`tools/install-test.sh`), and checks that the skill
+  names every MCP tool the binary serves.
+
 ## v0.2.0
 
 ### Renamed to sitescry
