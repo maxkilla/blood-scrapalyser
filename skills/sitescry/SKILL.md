@@ -8,7 +8,7 @@ description: Check whether and how a website can be scraped, then get its data, 
 ```
 # config — edit here when it moves
 repo:            https://github.com/maxkilla/sitescry
-written for:     sitescry 0.2.0 (check `sitescry --version`; newer builds may add options, see --help)
+written for:     sitescry 0.3.0 (check `sitescry --version`; newer builds may add options, see --help)
 binaries:        Linux x86-64, macOS arm64 (Apple silicon). Nothing else yet.
 report fields:   references/report.md
 ```
@@ -56,9 +56,10 @@ sitescry --urls-from urls.txt --ndjson --workers 8   # many sites; one JSON line
 sitescry fetch URL --markdown                # page as Markdown; also --json, --dump text|links|content|html|accessibility
 sitescry fetch URL --select 'main a' --dump links    # only what a CSS selector matches; --require CSS fails if none
 sitescry fetch URL --browser --markdown      # render with headless Chrome first
+sitescry fetch URL --markdown --main-content # without menus, side bars, header and footer
 sitescry parse URL --json < page.html        # same formats from HTML on stdin, no requests
 ```
-- MCP `fetch` args: `url`, `format` (markdown default), `select`, `max_chars` (20000 default, 0 = all). A cut answer says so; ask again with a bigger `max_chars`.
+- MCP `fetch` args: `url`, `format` (markdown default), `select`, `main_content` (true leaves out menus, side bars, header and footer), `max_chars` (20000 default, 0 = all). A cut answer says so; ask again with a bigger `max_chars`.
 - MCP `search` args: `url`, `query`. Read `search.outcome` (`ok`, `no_results`, `no_search_found`, `blocked`, `failed`).
 - Exit codes: 0 ok, 1 failure, 2 bad command line, 3 blocked with `--fail-if-blocked`.
 - Chrome features (`--try-browser`, `--browser`, engine auto/browser) need Python 3.11+, Playwright for Python and Google Chrome. If `attempts[]` shows Chrome didn't run, its `note` says why.
