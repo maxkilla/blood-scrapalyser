@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Agents
+- `install.sh --all` gives every coding agent on the machine the skill and the MCP server: Claude
+  Code, Codex, Gemini CLI (with their own `mcp add` commands, or their config files when the
+  command is missing), Cursor, GitHub Copilot and Kiro, plus the shared `~/.agents/skills` read by
+  OpenCode, Windsurf/Devin, Goose, Cline, Roo Code and others. `--agent NAME` does one.
+- `--agents-md FILE` adds a short sitescry section to an AGENTS.md-style file.
+- Config files are backed up before they change; an existing sitescry entry, or a file with
+  comments, is left alone. Commands that install.sh runs no longer read its standard input, which
+  under `curl | sh` is the rest of the script.
+
 ## v0.3.0
 
 ### Pages (from Vein 0.7.0 and 0.8.0)

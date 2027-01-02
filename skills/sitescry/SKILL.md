@@ -66,8 +66,8 @@ sitescry parse URL --json < page.html        # same formats from HTML on stdin, 
 - Private/loopback addresses are refused by design. `--allow-private-network` only when the user says the target is theirs.
 
 ## Install
-Ask before running. Installs the binary to `~/.local/bin`, the skill, and (with `--claude`) registers the MCP server in Claude Code:
+Ask before running. Installs the binary to `~/.local/bin`, then the skill and the MCP server for every agent it finds (Claude Code, Codex, Gemini CLI, Cursor, Copilot, Kiro, and the shared `~/.agents/skills` that OpenCode, Windsurf/Devin, Goose, Cline, Roo Code and others read):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/maxkilla/sitescry/main/install.sh | sh -s -- --claude
+curl -fsSL https://raw.githubusercontent.com/maxkilla/sitescry/main/install.sh | sh -s -- --all
 ```
-Other agents: `--skill agents` (shared `~/.agents/skills`) or `--skill DIR`; the script prints an MCP config snippet. Without a published release for their platform, the script says so; then the only route is building from source (README).
+One agent: `--agent codex` (or claude, gemini, cursor, copilot, kiro, agents). Agents without skills: `--agents-md AGENTS.md` adds a short section. It prints an MCP snippet for any other client. Without a release binary for their platform, the only route is building from source (README).
