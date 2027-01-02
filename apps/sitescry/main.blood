@@ -12,6 +12,7 @@ pub fn main() -> u8 {
             .Ok(.Version) => print("sitescry $VERSION\n")
             .Ok(.Run(asked)) => {
                 asked.helper = helper_file()
+                if asked.mode is .Schema { return print(schema_json()) }
                 if asked.mode is .Parse { return parse_dump(asked) }
                 // Chrome has its own network: none of the native client's layers apply.
                 if asked.browser { return browser_dump(asked) }
@@ -68,6 +69,7 @@ priv fn start(o: Options) -> u8
     match o.mode {
         .Fetch => fetch_dump(o)
         .Mcp => serve_mcp(o)
+        .Schema => print(schema_json())
         _ => run(o)
     }
 }
