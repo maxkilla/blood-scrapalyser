@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Faster side phase
+- The OpenAPI spec hunt runs in waves of eight probes and stops early: a found spec or a 429 ends
+  it, and so do eight empty addresses (404, 410 or a failed request) in a row, since the
+  conventional paths are ordered likeliest first. An address that answers with a page, a login or a
+  redirect keeps the hunt going. The report's `openapi.checked` says how many addresses were tried.
+  Scans of sites without a spec at a conventional path get faster (measured 602 vs 643 ms on
+  wikipedia.org, 258-295 vs 361-371 ms on github.com); discovery is unchanged.
+
 ### Config and doctor
 - A config file at `$XDG_CONFIG_HOME/sitescry/config.toml` (or `~/.config/sitescry/config.toml`;
   `$SITESCRY_CONFIG` names another) sets defaults for `proxy`, `timeout`, `workers`, `user_agent`,

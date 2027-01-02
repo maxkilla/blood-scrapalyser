@@ -15,6 +15,12 @@ pub const OPENAPI_PATHS: [str; 20] = [
 /// The most of a spec the CLI reads: enough for the version and the start of `paths`.
 pub const OPENAPI_PEEK_BYTES: u64 = 524_288
 
+/// The hunt stops after this many answers in a row that are neither a spec nor a 429 and show
+/// nothing living at the address (404, 410 or a failed request): the paths are ordered likeliest
+/// first, so a spec behind that many empty addresses is unlikely to exist. An answer that shows
+/// something is there — a page, a login, a redirect — keeps the hunt going.
+pub const OPENAPI_MAX_MISSES: u64 = 8
+
 @derive(std.Json)
 pub struct OpenApiInfo {
     pub found: bool
@@ -89,4 +95,36 @@ pub fn openapi_info(pages: Vec<SidePage>) -> OpenApiInfo {
         }
     }
     OpenApiInfo { found: false, checked: pages.len() }
+}
+
+/// Whether the spec hunt can stop after these answers: a spec was found, a 429 asks for a pause,
+/// or the last [[OPENAPI_MAX_MISSES]] answers in a row were misses.
+pub fn hunt_done(pages: Vec<SidePage>) -> bool {
+    for page in pages {
+        if page.status == 429 { return true }
+        if is_openapi_spec(page) { return true }
+    }
+    trailing_misses(pages) >= OPENAPI_MAX_MISSES
+}
+
+/// How many answers at the end are clean misses, stopping at the first spec, 429 or sign of life.
+pub fn trailing_misses(pages: Vec<SidePage>) -> u64 {
+    let misses: u64 = 0
+    let i = pages.len()
+    while i > 0 {
+        let page = pages[i - 1].clone()
+        if page.status == 429 { return misses }
+        if is_openapi_spec(page) { return misses }
+        // A 200 that is not a spec, a login or a redirect means something lives there: the
+        // conventional list may just have the wrong shape for it, so keep probing.
+        if !is_clean_miss(page) { return misses }
+        misses += 1
+        i -= 1
+    }
+    misses
+}
+
+/// Nothing answered: the address is empty, so probing past it says little.
+pub fn is_clean_miss(page: SidePage) -> bool {
+    page.status == 404 || page.status == 410 || page.status == 0
 }
