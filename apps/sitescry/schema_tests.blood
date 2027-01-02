@@ -1,0 +1,11 @@
+namespace sitescryapp
+
+test "schema json contains verdict fields" {
+    let s = schema_json()
+    assert s.contains("\"schema_version\"")
+    assert s.contains("\"verdict\"")
+    assert s.contains("\"action\"")
+    assert s.contains("\"confidence\"")
+    assert s.contains("\"evidence\"")
+    assert s.contains("\"use_platform_api\"")
+}

@@ -7,6 +7,7 @@ pub const USAGE: str = """
 Usage: sitescry <url> [url...] [options]
        sitescry fetch <url> [page options]
        sitescry parse <url> [page options] < page.html
+       sitescry schema
        sitescry mcp [--proxy URL] [--timeout SEC] [--user-agent TEXT] [--allow-private-network]
 
 Scan web pages and report what a scraper would run into: antibot protection,
@@ -20,6 +21,8 @@ makes no network requests.
 mcp serves scan, search and fetch as tools for the Model Context Protocol, one
 JSON-RPC message a line on standard input and output, so an agent can ask "can
 I scrape this, and how?" before it opens a browser.
+
+schema prints the JSON Schema for the report (and the error object) to stdout.
 
 Options:
   --json                    print JSON instead of the text report
@@ -92,7 +95,7 @@ Exit status: 0 on success, 1 on failure, 2 for a command line error, 3 when
 
 /// What the command does with its URLs.
 @derive(Copy, Eq)
-pub enum Mode { Scan, Fetch, Parse, Mcp }
+pub enum Mode { Scan, Fetch, Parse, Mcp, Schema }
 
 /// Which engines a scan tries the page with.
 @derive(Copy, Eq)
@@ -189,6 +192,11 @@ priv fn mcp_option(flag: str) -> bool {
     flag == "--proxy" || flag == "--timeout" || flag == "--user-agent" || flag == "--allow-private-network" || flag == "--cookie" || flag == "--cookies" || flag == "--help" || flag == "--version"
 }
 
+/// Options the schema command takes.
+priv fn schema_option(flag: str) -> bool {
+    flag == "--help" || flag == "--version"
+}
+
 /// Reads the arguments after the program's name. `env_proxy` is `$SITESCRY_PROXY`, used without `--proxy`.
 pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Command fails { UsageError } {
     let o = Options { user_agent: default_agent.clone() }
@@ -200,8 +208,11 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
     } else if !args.is_empty() && args[0] == "mcp" {
         o.mode = .Mcp
         i = 1
+    } else if !args.is_empty() && args[0] == "schema" {
+        o.mode = .Schema
+        i = 1
     }
-    let name = match o.mode { .Scan => "a scan", .Fetch => "fetch", .Parse => "parse", .Mcp => "mcp" }
+    let name = match o.mode { .Scan => "a scan", .Fetch => "fetch", .Parse => "parse", .Mcp => "mcp", .Schema => "schema" }
     while i < args.len() {
         let arg = args[i].clone()
         i += 1
@@ -237,6 +248,7 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
             if !takes_value(flag) && value.is_some() { fail usage("$flag takes no value") }
             let v = value ?? ""
             if o.mode is .Mcp && !mcp_option(flag) { fail usage("$flag is not for mcp: its tools take it as an argument") }
+            if o.mode is .Schema && !schema_option(flag) { fail usage("$flag is not for schema") }
             if o.mode is .Scan && page_only(flag) { fail usage("$flag is for fetch and parse") }
             if !(o.mode is .Scan) && scan_only(flag) { fail usage("$flag is not for $name") }
             match flag {
@@ -308,6 +320,8 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
     }
     if o.mode is .Mcp {
         if !o.urls.is_empty() { fail usage("mcp takes no URL: its tools take one each") }
+    } else if o.mode is .Schema {
+        if !o.urls.is_empty() || o.urls_from.is_some() { fail usage("schema takes no URL") }
     } else if o.urls.is_empty() && o.urls_from.is_none() { fail usage("give at least one URL") }
     if o.mode is .Fetch || o.mode is .Parse {
         if o.urls.len() > 1 { fail usage("$name takes a single URL") }

@@ -24,6 +24,13 @@ test "help and version" {
     assert parse(["https://a.test", "--version"], .None, "UA")? is .Version
 }
 
+test "schema command" {
+    let .Run(o) = parse(["schema"], .None, "UA")? else { fail std.NotFound {} }
+    assert o.mode is .Schema
+    assert refused(["schema", "https://a.test"])
+    assert refused(["schema", "--json"])
+}
+
 test "bad command lines are refused" {
     assert refused([])
     assert refused(["https://a.test", "--timeout", "0"])
