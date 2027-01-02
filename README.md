@@ -390,6 +390,31 @@ Unknown keys, duplicate keys, tables and values of the wrong type are refused wi
 command line flags override both. Use `sitescry doctor` to check the config and the machine's
 capabilities.
 
+## Doctor
+
+`sitescry doctor` says what this machine can do, before a scan needs it:
+
+```
+$ sitescry doctor
+sitescry doctor 0.3.0
+
+config    ok    /home/me/.config/sitescry/config.toml: timeout=12, workers=2
+browser   ok    python 3.13.1, playwright 1.54, chrome at /usr/bin/google-chrome
+network   ok    https://example.com/ answered 200 in 43 ms
+proxy     ok    not set
+
+all checks passed
+```
+
+- `config` — the config file reads (or why it does not).
+- `browser` — Python 3.11+, Playwright for Python and a Chrome binary, which `--engine auto`,
+  `--engine browser` and `fetch --browser` need.
+- `network` — a public HTTPS page answers, through the configured proxy when one is set.
+- `proxy` — the setting parses; its server form is shown, never its password.
+
+`--check config,browser` runs only those checks, `--json` prints them as JSON, and `--strict`
+(or a named check that failed) makes the exit status 1 instead of 0.
+
 ## JSON output
 
 ```json

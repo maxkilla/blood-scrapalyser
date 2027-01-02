@@ -70,11 +70,12 @@ priv const MAX_URL_LIST: u64 = 67_108_864
 
 /// A scan, or fetch's one page.
 priv fn start(o: Options) -> u8
-    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks, std.sys.Process } {
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Fs, std.tasks.Tasks, std.sys.Process, std.sys.Env, std.sys.Clock } {
     match o.mode {
         .Fetch => fetch_dump(o)
         .Mcp => serve_mcp(o)
         .Schema => print(schema_json())
+        .Doctor => doctor_report(o)
         _ => run(o)
     }
 }

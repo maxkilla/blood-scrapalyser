@@ -1,0 +1,44 @@
+namespace sitescryapp
+
+test "doctor takes its own options and no url" {
+    let .Run(o) = parse(["doctor"], .None, "UA")? else { assert false; return }
+    assert o.mode is .Doctor && o.doctor_checks.is_none() && !o.strict && !o.json
+    let .Run(o2) = parse(["doctor", "--strict", "--json", "--check", "config, browser,config"], .None, "UA")? else { assert false; return }
+    assert o2.strict && o2.json
+    let .Some(names) = o2.doctor_checks else { assert false; return }
+    assert names == ["config", "browser"]
+    assert (try parse(["doctor", "https://a.test"], .None, "UA")).is_err()
+    assert (try parse(["doctor", "--repeat", "2"], .None, "UA")).is_err()
+    assert (try parse(["https://a.test", "--strict"], .None, "UA")).is_err()
+    assert (try parse(["doctor", "--check", "nope"], .None, "UA")).is_err()
+    assert (try parse(["doctor", "--check", ""], .None, "UA")).is_err()
+}
+
+test "config_check reads the file or says why not" {
+    provide { std.sys.MemFs } {
+        let env = std.sys.EnvMap.from([("SITESCRY_CONFIG", "/nonexistent/sitescry.toml")])?
+        let missing = config_check(env)
+        assert !missing.ok && missing.detail.contains("cannot read")
+        save("/home/me/.config/sitescry/config.toml", "timeout = 12\nworkers = 3\n")?
+        let good = config_check(std.sys.EnvMap.from([("HOME", "/home/me")])?)
+        assert good.ok && good.detail.contains("timeout=12") && good.detail.contains("workers=3")
+        save("/home/me/.config/sitescry/config.toml", "nope = 1\n")?
+        let bad = config_check(std.sys.EnvMap.from([("HOME", "/home/me")])?)
+        assert !bad.ok && bad.detail.contains("unknown config key")
+    }
+}
+
+test "proxy_check parses the setting and reports the server" {
+    let none = proxy_check(Options {})
+    assert none.ok && none.detail == "not set"
+    let good = proxy_check(Options { proxy: .Some("user:secret@proxy.test:3128") })
+    assert good.ok && good.detail.contains("http://proxy.test:3128") && !good.detail.contains("secret")
+    let bad = proxy_check(Options { proxy: .Some("ftp://proxy.test:21") })
+    assert !bad.ok && bad.detail.contains("invalid proxy")
+}
+
+test "doctor_check_names validates and de-duplicates" {
+    assert doctor_check_names("config")? == ["config"]
+    assert doctor_check_names(" network , proxy ,network ")? == ["network", "proxy"]
+    assert (try doctor_check_names("magic")).is_err()
+}
