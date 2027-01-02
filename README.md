@@ -365,6 +365,56 @@ minute, as Chrome does, since an agent asks for the same few sites again and aga
 `$SCRAPALYSER_BROWSER_HELPER`, the names from before the rename, are still read when the new ones
 are unset.
 
+## Config file and environment
+
+Defaults live in `$XDG_CONFIG_HOME/sitescry/config.toml` (or `~/.config/sitescry/config.toml`);
+`$SITESCRY_CONFIG` points at a different file. It is one flat TOML table with these keys:
+
+```toml
+proxy = "http://user:pass@proxy:8080"
+timeout = 30
+workers = 4
+user_agent = "MyBot/1.0"
+allow_private_network = false
+engine = "static"
+respect_robots = false
+fail_if_blocked = false
+ndjson = false
+cookies = "/path/to/cookies.txt"
+```
+
+Unknown keys, duplicate keys, tables and values of the wrong type are refused with a line number.
+`SITESCRY_PROXY`, `SITESCRY_COOKIES`, `SITESCRY_USER_AGENT`, `SITESCRY_TIMEOUT`,
+`SITESCRY_WORKERS`, `SITESCRY_ENGINE`, `SITESCRY_ALLOW_PRIVATE_NETWORK`,
+`SITESCRY_RESPECT_ROBOTS`, `SITESCRY_FAIL_IF_BLOCKED` and `SITESCRY_NDJSON` override the file;
+command line flags override both. Use `sitescry doctor` to check the config and the machine's
+capabilities.
+
+## Doctor
+
+`sitescry doctor` says what this machine can do, before a scan needs it:
+
+```
+$ sitescry doctor
+sitescry doctor 0.3.0
+
+config    ok    /home/me/.config/sitescry/config.toml: timeout=12, workers=2
+browser   ok    python 3.13.1, playwright 1.54, chrome at /usr/bin/google-chrome
+network   ok    https://example.com/ answered 200 in 43 ms
+proxy     ok    not set
+
+all checks passed
+```
+
+- `config` — the config file reads (or why it does not).
+- `browser` — Python 3.11+, Playwright for Python and a Chrome binary, which `--engine auto`,
+  `--engine browser` and `fetch --browser` need.
+- `network` — a public HTTPS page answers, through the configured proxy when one is set.
+- `proxy` — the setting parses; its server form is shown, never its password.
+
+`--check config,browser` runs only those checks, `--json` prints them as JSON, and `--strict`
+(or a named check that failed) makes the exit status 1 instead of 0.
+
 ## JSON output
 
 ```json

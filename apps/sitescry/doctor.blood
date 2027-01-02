@@ -1,0 +1,199 @@
+/// `sitescry doctor`: what this machine can do, and whether the config reads.
+/// Exit status: 0 unless `--strict` asks for no failures, or a check named with `--check` failed.
+namespace sitescryapp
+
+/// The checks doctor runs, in this order when no names are given.
+pub const DOCTOR_CHECKS: [str; 4] = ["config", "browser", "network", "proxy"]
+
+/// One check's outcome, in plain words.
+@derive(std.Json)
+pub struct DoctorCheck {
+    pub name: str
+    pub ok: bool
+    pub detail: str
+}
+
+priv fn check(name: str, ok: bool, detail: str) -> DoctorCheck {
+    DoctorCheck { name: name.clone(), ok, detail: detail.clone() }
+}
+
+/// The names `--check` accepts, or a message saying which name is wrong.
+pub fn doctor_check_names(given: str) -> Vec<str> fails { UsageError } {
+    let out: Vec<str> = []
+    for part in given.split(",") {
+        let name = part.trim()
+        if name.is_empty() { continue }
+        let known = DOCTOR_CHECKS.any({ c => c == name })
+        if !known { fail usage("--check takes one or more of config, browser, network, proxy") }
+        if !out.contains(name) { out.push(name.clone()) }
+    }
+    if out.is_empty() { fail usage("--check names at least one of config, browser, network, proxy") }
+    out
+}
+
+/// Run the asked checks (all of them when none were named) and print the report.
+pub fn doctor_report(o: Options) -> u8
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Random, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let env_map = std.sys.Env.snapshot()
+    let names: Vec<str> = match o.doctor_checks {
+        .Some(given) => given
+        .None => [c.clone() for c in DOCTOR_CHECKS]
+    }
+    let checks: Vec<DoctorCheck> = []
+    for name in names {
+        if name == "config" { checks.push(config_check(env_map)) }
+        else if name == "browser" { checks.push(browser_check()) }
+        else if name == "network" { checks.push(network_check(o)) }
+        else if name == "proxy" { checks.push(proxy_check(o)) }
+    }
+    let failed = checks.any({ c => !c.ok })
+    if o.json {
+        let line = std.json.encode(checks)
+        if !emit("${line}\n") { return 1 }
+    } else {
+        let out = "sitescry doctor $VERSION\n"
+        for c in checks {
+            let mark = if c.ok { "ok  " } else { "FAIL" }
+            out.push("\n${pad(c.name)}  $mark  ${c.detail}")
+        }
+        out.push("\n")
+        if failed {
+            let count = checks.filter({ c => !c.ok }).len()
+            out.push("\n${count} of ${checks.len()} checks failed")
+        } else {
+            out.push("\nall checks passed")
+        }
+        out.push("\n")
+        if !emit(out) { return 1 }
+    }
+    if o.strict && failed { return 1 }
+    if o.doctor_checks is .Some(_) && failed { return 1 }
+    0
+}
+
+/// Write to standard output; false when the terminal is gone.
+priv fn emit(text: str) -> bool needs { std.sys.Stdio } {
+    (try std.sys.Stdio.write_out(text)) is .Ok(_)
+}
+
+/// A check's name, padded for a column.
+priv fn pad(name: str) -> str {
+    let out = name.clone()
+    let width = std.text.char_count(name)
+    if width < 8 { out.push(std.text.repeat(" ", 8 - width)) }
+    out
+}
+
+/// The config file: whether it reads, and which settings it holds.
+pub fn config_check(env_map: std.sys.EnvMap) -> DoctorCheck needs { std.sys.Fs } {
+    let path = match try config_path(env_map) {
+        .Ok(p) => p
+        .Err(e) => return check("config", false, e.message)
+    }
+    match try load_settings(env_map) {
+        .Ok(s) => {
+            let parts: Vec<str> = ["$k=$v" for (k, v) in settings_summary(s)]
+            let shown = if parts.is_empty() { "defaults" } else { std.text.join(parts, ", ") }
+            check("config", true, "$path: $shown")
+        }
+        .Err(e) => check("config", false, "$path: ${e.message}")
+    }
+}
+
+/// What the browser probe asks Python to report, as one JSON line.
+priv const BROWSER_PROBE: str = """
+import json, shutil, sys
+info = {"python": None, "playwright": None, "chrome": None}
+if sys.version_info >= (3, 11):
+    info["python"] = "%d.%d.%d" % sys.version_info[:3]
+try:
+    import playwright
+    info["playwright"] = getattr(playwright, "__version__", None) or "installed"
+except Exception:
+    pass
+for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"]:
+    found = shutil.which(name)
+    if found:
+        info["chrome"] = found
+        break
+print(json.dumps(info))
+"""
+
+@derive(std.Json)
+priv struct BrowserProbe { python: Option<str> = .None, playwright: Option<str> = .None, chrome: Option<str> = .None }
+
+/// Python 3.11+, Playwright for Python and a Chrome binary: what `--engine auto` and `--browser` need.
+pub fn browser_check() -> DoctorCheck needs { std.sys.Process } {
+    let cmd = std.sys.Command { args: ["-c", BROWSER_PROBE], stdout: .Capture, stderr: .Capture, timeout_ns: 15_000_000_000, ..std.sys.command("python3") }
+    let result = match move try std.sys.Process.run_status(cmd) {
+        .Err(_) => return check("browser", false, "python3 does not run: --engine auto and --browser need Python 3.11+, Playwright and Chrome")
+        .Ok(r) => move r
+    }
+    if result.timed_out { return check("browser", false, "python3 did not answer within 15 s") }
+    if !(result.status is .Code { code: 0 }) {
+        return check("browser", false, "the browser probe failed: ${first_line(result.stderr)}")
+    }
+    let probe: Option<BrowserProbe> = try std.json.decode(result.stdout.trim())
+    let .Some(p) = probe else { return check("browser", false, "the browser probe answered something that is not a report") }
+    let missing: Vec<str> = []
+    if p.python is .None { missing.push("python 3.11+") }
+    if p.playwright is .None { missing.push("playwright") }
+    if p.chrome is .None { missing.push("chrome") }
+    let have: Vec<str> = []
+    if p.python is .Some(v) { have.push("python $v") }
+    if p.playwright is .Some(v) { have.push("playwright $v") }
+    if p.chrome is .Some(v) { have.push("chrome at $v") }
+    if missing.is_empty() { return check("browser", true, std.text.join(have, ", ")) }
+    let detail = "${std.text.join(have, ", ")}${if have.is_empty() { "" } else { "; missing " }}${std.text.join(missing, ", ")}: --engine auto and --browser need all three"
+    check("browser", false, detail)
+}
+
+priv fn first_line(text: str) -> str {
+    for line in text.lines() {
+        let t = line.trim()
+        if !t.is_empty() { return t.clone() }
+    }
+    "no message"
+}
+
+/// The public web through this machine (and the configured proxy, when set).
+pub fn network_check(o: Options) -> DoctorCheck
+    needs { wire.Services, wire.Resolver, std.sys.Dns, std.sys.TlsRoots, std.sys.Random, std.sys.Clock } {
+    let proxy: Option<wire.Proxy> = match o.proxy {
+        .Some(text) => match try wire.Proxy.parse(text) { .Ok(p) => .Some(p.clone()), .Err(_) => .None }
+        .None => .None
+    }
+    let opened = try wire.Client.open(wire.Config { proxy })
+    let client = match move opened {
+        .Err(e) => return check("network", false, dump.plain(hide_password(e.message, o.proxy)))
+        .Ok(c) => move c
+    }
+    defer wire.Client.close(move client)
+    let target = "https://example.com/"
+    let jar = match jar_for(o, target) {
+        .Some(j) => j
+        .None => return check("network", false, "cannot make a cookie jar")
+    }
+    let started = std.sys.Clock.now()
+    let got = try fetch_page(client, std.sys.Clock.now() + (o.timeout_s * 1_000_000_000.0).to_u64(), o, target, mut jar)
+    match got {
+        .Err(e) => check("network", false, "$target: ${e.message}")
+        .Ok(f) => {
+            let ms = ms_between(started, std.sys.Clock.now())
+            let via = if o.proxy is .Some(_) { " via the configured proxy" } else { "" }
+            check("network", true, "$target answered ${f.status} in $ms ms$via")
+        }
+    }
+}
+
+/// The configured proxy: whether it parses and which form it takes.
+pub fn proxy_check(o: Options) -> DoctorCheck {
+    let .Some(setting) = o.proxy else { return check("proxy", true, "not set") }
+    match try wire.Proxy.parse(setting) {
+        .Ok(_) => {
+            let login = if setting.contains("@") { " with a login" } else { "" }
+            check("proxy", true, "${proxy_server(setting)}$login")
+        }
+        .Err(e) => check("proxy", false, "invalid proxy: ${e.reason}")
+    }
+}

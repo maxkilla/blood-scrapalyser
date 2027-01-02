@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Config and doctor
+- A config file at `$XDG_CONFIG_HOME/sitescry/config.toml` (or `~/.config/sitescry/config.toml`;
+  `$SITESCRY_CONFIG` names another) sets defaults for `proxy`, `timeout`, `workers`, `user_agent`,
+  `allow_private_network`, `engine`, `respect_robots`, `fail_if_blocked`, `ndjson` and `cookies`.
+  Unknown keys, duplicate keys, tables and values of the wrong type are refused with a line number.
+  `SITESCRY_*` environment variables override the file, and command line flags override both.
+- `sitescry doctor` checks the machine: `config` (the file reads), `browser` (Python 3.11+,
+  Playwright and Chrome, for `--engine auto` and `--browser`), `network` (a public HTTPS page
+  answers, through the proxy when one is set) and `proxy` (the setting parses). `--check` runs only
+  the named checks, `--strict` (or a named check that fails) makes the exit status 1, and `--json`
+  prints the checks as JSON.
+
 ### Agents
 - `install.sh --all` gives every coding agent on the machine the skill and the MCP server: Claude
   Code, Codex, Gemini CLI (with their own `mcp add` commands, or their config files when the

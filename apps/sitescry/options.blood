@@ -8,6 +8,7 @@ Usage: sitescry <url> [url...] [options]
        sitescry fetch <url> [page options]
        sitescry parse <url> [page options] < page.html
        sitescry schema
+       sitescry doctor [--strict] [--check config,browser,network,proxy]
        sitescry mcp [--proxy URL] [--timeout SEC] [--user-agent TEXT] [--allow-private-network]
 
 Scan web pages and report what a scraper would run into: antibot protection,
@@ -23,6 +24,11 @@ JSON-RPC message a line on standard input and output, so an agent can ask "can
 I scrape this, and how?" before it opens a browser.
 
 schema prints the JSON Schema for the report (and the error object) to stdout.
+
+doctor checks this machine: config (the config file reads), browser (Python 3.11+,
+Playwright and Chrome, for --engine auto and --browser), network (a public HTTPS
+page answers, through the proxy when one is set) and proxy (the setting parses).
+--check runs only the named checks; --strict exits 1 when a check fails.
 
 Options:
   --json                    print JSON instead of the text report
@@ -91,11 +97,17 @@ Page options, for fetch and parse:
 Exit status: 0 on success, 1 on failure, 2 for a command line error, 3 when
 --fail-if-blocked is given and a page is blocked (a failure still gives 1).
 
+Config: $$XDG_CONFIG_HOME/sitescry/config.toml (or ~/.config/sitescry/config.toml)
+sets defaults for proxy, timeout, workers, user_agent, allow_private_network,
+engine, respect_robots, fail_if_blocked, ndjson and cookies. $$SITESCRY_CONFIG
+names another file. SITESCRY_* environment variables override the file, and
+command line flags override both. Unknown keys and bad values are refused.
+
 """
 
 /// What the command does with its URLs.
 @derive(Copy, Eq)
-pub enum Mode { Scan, Fetch, Parse, Mcp, Schema }
+pub enum Mode { Scan, Fetch, Parse, Mcp, Schema, Doctor }
 
 /// Which engines a scan tries the page with.
 @derive(Copy, Eq)
@@ -155,6 +167,10 @@ pub struct Options {
     pub screenshot: Option<str> = .None
     /// The Chrome helper to run in place of the built-in one, from $SITESCRY_BROWSER_HELPER.
     pub helper: Option<str> = .None
+    /// doctor --check: the checks to run, instead of all of them.
+    pub doctor_checks: Option<Vec<str>> = .None
+    /// doctor --strict: exit 1 when a check fails.
+    pub strict: bool = false
 }
 
 /// The exit status for a blocked page under --fail-if-blocked.
@@ -174,7 +190,7 @@ priv fn usage(message: str) -> UsageError { UsageError { message: message.clone(
 /// Options that take a value.
 priv fn takes_value(flag: str) -> bool {
     flag == "--proxy" || flag == "--timeout" || flag == "--workers" || flag == "--cookie" || flag == "--cookies" || flag == "--save" || flag == "--save-dir" || flag == "--user-agent" || flag == "--search"
-        || flag == "--urls-from" || flag == "--repeat" || flag == "--engine" || flag == "--screenshot" || flag == "--dump" || flag == "--select" || flag == "--require" || flag == "--output"
+        || flag == "--urls-from" || flag == "--repeat" || flag == "--engine" || flag == "--screenshot" || flag == "--dump" || flag == "--select" || flag == "--require" || flag == "--output" || flag == "--check"
 }
 
 /// Options that only fetch and parse take, and those that only a scan takes.
@@ -197,9 +213,32 @@ priv fn schema_option(flag: str) -> bool {
     flag == "--help" || flag == "--version"
 }
 
-/// Reads the arguments after the program's name. `env_proxy` is `$SITESCRY_PROXY`, used without `--proxy`.
-pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Command fails { UsageError } {
-    let o = Options { user_agent: default_agent.clone() }
+/// Options the doctor command takes.
+priv fn doctor_option(flag: str) -> bool {
+    flag == "--help" || flag == "--version" || flag == "--json" || flag == "--strict" || flag == "--check"
+}
+
+/// Reads the arguments after the program's name, with built-in defaults. Tests use this shape.
+priv fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Command fails { UsageError } {
+    parse_with_settings(args, move Settings {}, env_proxy, default_agent)?
+}
+
+/// Reads the arguments over `settings` from the config file and environment.
+/// Every flag given on the command line wins over `settings`.
+pub fn parse_with_settings(args: Vec<str>, move settings: Settings, env_proxy: Option<str>, default_agent: str) -> Command fails { UsageError } {
+    let o = Options {
+        user_agent: settings.user_agent ?? default_agent.clone()
+        proxy: settings.proxy
+        timeout_s: settings.timeout_s ?? 30.0
+        workers: settings.workers ?? 4
+        allow_private: settings.allow_private ?? false
+        engine: settings.engine ?? .Static
+        respect_robots: settings.respect_robots ?? false
+        fail_if_blocked: settings.fail_if_blocked ?? false
+        ndjson: settings.ndjson ?? false
+        json: settings.ndjson ?? false
+        cookie_file: settings.cookies
+    }
     let i: u64 = 0
     let only_urls = false
     if !args.is_empty() && (args[0] == "fetch" || args[0] == "parse") {
@@ -211,8 +250,11 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
     } else if !args.is_empty() && args[0] == "schema" {
         o.mode = .Schema
         i = 1
+    } else if !args.is_empty() && args[0] == "doctor" {
+        o.mode = .Doctor
+        i = 1
     }
-    let name = match o.mode { .Scan => "a scan", .Fetch => "fetch", .Parse => "parse", .Mcp => "mcp", .Schema => "schema" }
+    let name = match o.mode { .Scan => "a scan", .Fetch => "fetch", .Parse => "parse", .Mcp => "mcp", .Schema => "schema", .Doctor => "doctor" }
     while i < args.len() {
         let arg = args[i].clone()
         i += 1
@@ -249,6 +291,7 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
             let v = value ?? ""
             if o.mode is .Mcp && !mcp_option(flag) { fail usage("$flag is not for mcp: its tools take it as an argument") }
             if o.mode is .Schema && !schema_option(flag) { fail usage("$flag is not for schema") }
+            if o.mode is .Doctor && !doctor_option(flag) { fail usage("$flag is not for doctor") }
             if o.mode is .Scan && page_only(flag) { fail usage("$flag is for fetch and parse") }
             if !(o.mode is .Scan) && scan_only(flag) { fail usage("$flag is not for $name") }
             match flag {
@@ -281,6 +324,14 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
                     _ => fail usage("--engine takes auto, static or browser")
                 }
                 "--screenshot" => { if v.is_empty() { fail usage("--screenshot needs a file") }; o.screenshot = .Some(v.clone()) }
+                "--strict" => {
+                    if !(o.mode is .Doctor) { fail usage("$flag is for doctor") }
+                    o.strict = true
+                }
+                "--check" => {
+                    if !(o.mode is .Doctor) { fail usage("$flag is for doctor") }
+                    o.doctor_checks = .Some(doctor_check_names(v)?)
+                }
                 "--proxy" => o.proxy = .Some(v)
                 "--save" => o.save = .Some(v)
                 "--save-dir" => o.save_dir = .Some(v)
@@ -322,6 +373,8 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
         if !o.urls.is_empty() { fail usage("mcp takes no URL: its tools take one each") }
     } else if o.mode is .Schema {
         if !o.urls.is_empty() || o.urls_from.is_some() { fail usage("schema takes no URL") }
+    } else if o.mode is .Doctor {
+        if !o.urls.is_empty() || o.urls_from.is_some() { fail usage("doctor takes no URL") }
     } else if o.urls.is_empty() && o.urls_from.is_none() { fail usage("give at least one URL") }
     if o.mode is .Fetch || o.mode is .Parse {
         if o.urls.len() > 1 { fail usage("$name takes a single URL") }
@@ -352,6 +405,7 @@ pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Comm
         }
     }
     if o.mode is .Scan && o.screenshot.is_some() && o.engine is .Static { fail usage("--screenshot needs Chrome: add --try-browser or --engine browser") }
+    if o.mode is .Doctor && o.proxy is .Some(p) && (try wire.Proxy.parse(p)) is .Err(e) { fail usage("invalid proxy: ${e.reason}") }
     if o.save.is_some() && o.save_dir.is_some() { fail usage("--save and --save-dir cannot be used together") }
     // With --urls-from, main checks the counts once it has read the file.
     if o.urls_from.is_none() { check_save_counts(o)? }
