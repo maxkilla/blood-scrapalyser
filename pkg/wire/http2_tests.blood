@@ -41,7 +41,12 @@ test "requests that start together share one connection, and none waits for anot
         let answers = std.tasks.par_map(targets) { req => shown(outcome(c, req)) }
         assert answers.len() == 12
         for a in answers { assert a == "200 1 slow fine" }
-        assert elapsed_ms(start) < 900
+        // Each answer wait holds one worker of the task pool for its whole 300 ms, so the twelve
+        // go in waves of `width` (the CPU count here). What must not happen is one connection
+        // queueing them: that would take 12 x 300 ms, whatever the width.
+        let width = std.num.max(1, std.tasks.Tasks.width())
+        let waves = (12 + width - 1) / width
+        assert elapsed_ms(start) < waves * 300 + 300
         assert sessions(c, base)? == "1"
     }
 }
