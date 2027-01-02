@@ -91,6 +91,12 @@ Page options, for fetch and parse:
 Exit status: 0 on success, 1 on failure, 2 for a command line error, 3 when
 --fail-if-blocked is given and a page is blocked (a failure still gives 1).
 
+Config: $$XDG_CONFIG_HOME/sitescry/config.toml (or ~/.config/sitescry/config.toml)
+sets defaults for proxy, timeout, workers, user_agent, allow_private_network,
+engine, respect_robots, fail_if_blocked, ndjson and cookies. $$SITESCRY_CONFIG
+names another file. SITESCRY_* environment variables override the file, and
+command line flags override both. Unknown keys and bad values are refused.
+
 """
 
 /// What the command does with its URLs.
@@ -197,9 +203,27 @@ priv fn schema_option(flag: str) -> bool {
     flag == "--help" || flag == "--version"
 }
 
-/// Reads the arguments after the program's name. `env_proxy` is `$SITESCRY_PROXY`, used without `--proxy`.
-pub fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Command fails { UsageError } {
-    let o = Options { user_agent: default_agent.clone() }
+/// Reads the arguments after the program's name, with built-in defaults. Tests use this shape.
+priv fn parse(args: Vec<str>, env_proxy: Option<str>, default_agent: str) -> Command fails { UsageError } {
+    parse_with_settings(args, move Settings {}, env_proxy, default_agent)?
+}
+
+/// Reads the arguments over `settings` from the config file and environment.
+/// Every flag given on the command line wins over `settings`.
+pub fn parse_with_settings(args: Vec<str>, move settings: Settings, env_proxy: Option<str>, default_agent: str) -> Command fails { UsageError } {
+    let o = Options {
+        user_agent: settings.user_agent ?? default_agent.clone()
+        proxy: settings.proxy
+        timeout_s: settings.timeout_s ?? 30.0
+        workers: settings.workers ?? 4
+        allow_private: settings.allow_private ?? false
+        engine: settings.engine ?? .Static
+        respect_robots: settings.respect_robots ?? false
+        fail_if_blocked: settings.fail_if_blocked ?? false
+        ndjson: settings.ndjson ?? false
+        json: settings.ndjson ?? false
+        cookie_file: settings.cookies
+    }
     let i: u64 = 0
     let only_urls = false
     if !args.is_empty() && (args[0] == "fetch" || args[0] == "parse") {

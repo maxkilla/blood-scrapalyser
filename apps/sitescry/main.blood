@@ -4,9 +4,14 @@ namespace sitescryapp
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let agent = net.StealthPlatform.host().user_agent()
+        let env_map = std.sys.Env.snapshot()
+        let settings: Settings = match try load_settings(env_map) {
+            .Ok(s) => s
+            .Err(e) => { std.sys.Stdio.eprintln("sitescry: ${e.message}"); return 2 }
+        }
         // $SCRAPALYSER_PROXY is the name from before the rename, still read when the new one is unset.
         let env_proxy: Option<str> = match std.sys.Env.var("SITESCRY_PROXY") { .Some(p) => .Some(p.clone()), .None => std.sys.Env.var("SCRAPALYSER_PROXY") }
-        match try parse(std.os.args(), env_proxy, agent) {
+        match try parse_with_settings(std.os.args(), move settings, env_proxy, agent) {
             .Err(e) => { std.sys.Stdio.eprintln("sitescry: ${e.message}\nTry sitescry --help"); 2 }
             .Ok(.Help) => print(USAGE)
             .Ok(.Version) => print("sitescry $VERSION\n")

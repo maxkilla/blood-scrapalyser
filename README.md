@@ -365,6 +365,31 @@ minute, as Chrome does, since an agent asks for the same few sites again and aga
 `$SCRAPALYSER_BROWSER_HELPER`, the names from before the rename, are still read when the new ones
 are unset.
 
+## Config file and environment
+
+Defaults live in `$XDG_CONFIG_HOME/sitescry/config.toml` (or `~/.config/sitescry/config.toml`);
+`$SITESCRY_CONFIG` points at a different file. It is one flat TOML table with these keys:
+
+```toml
+proxy = "http://user:pass@proxy:8080"
+timeout = 30
+workers = 4
+user_agent = "MyBot/1.0"
+allow_private_network = false
+engine = "static"
+respect_robots = false
+fail_if_blocked = false
+ndjson = false
+cookies = "/path/to/cookies.txt"
+```
+
+Unknown keys, duplicate keys, tables and values of the wrong type are refused with a line number.
+`SITESCRY_PROXY`, `SITESCRY_COOKIES`, `SITESCRY_USER_AGENT`, `SITESCRY_TIMEOUT`,
+`SITESCRY_WORKERS`, `SITESCRY_ENGINE`, `SITESCRY_ALLOW_PRIVATE_NETWORK`,
+`SITESCRY_RESPECT_ROBOTS`, `SITESCRY_FAIL_IF_BLOCKED` and `SITESCRY_NDJSON` override the file;
+command line flags override both. Use `sitescry doctor` to check the config and the machine's
+capabilities.
+
 ## JSON output
 
 ```json

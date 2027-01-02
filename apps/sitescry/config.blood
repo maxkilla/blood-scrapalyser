@@ -1,0 +1,265 @@
+/// Settings from `$XDG_CONFIG_HOME/sitescry/config.toml` and `SITESCRY_*` variables.
+/// Precedence: command line > environment > config file > built-ins.
+namespace sitescryapp
+
+/// Explicit config path, or the XDG path when unset.
+pub const CONFIG_ENV: str = "SITESCRY_CONFIG"
+
+/// The largest config file we read.
+priv const MAX_CONFIG_BYTES: u64 = 65_536
+
+/// Every setting that can come from a file or the environment. A `.None` field was not set.
+pub struct Settings {
+    pub proxy: Option<str> = .None
+    pub timeout_s: Option<f64> = .None
+    pub workers: Option<u64> = .None
+    pub user_agent: Option<str> = .None
+    pub allow_private: Option<bool> = .None
+    pub engine: Option<Engine> = .None
+    pub respect_robots: Option<bool> = .None
+    pub fail_if_blocked: Option<bool> = .None
+    pub ndjson: Option<bool> = .None
+    pub cookies: Option<str> = .None
+}
+
+/// A bad setting in the config file or the environment. It never carries a secret value.
+pub struct ConfigError { pub message: str }
+
+priv fn config_err(message: str) -> ConfigError { ConfigError { message: message.clone() } }
+
+/// `$XDG_CONFIG_HOME/sitescry/config.toml`, falling back to `$HOME/.config/sitescry/config.toml`.
+/// `SITESCRY_CONFIG` names a file directly; an explicit path that is empty is refused.
+pub fn config_path(env: std.sys.EnvMap) -> str fails { ConfigError } {
+    match env.get(CONFIG_ENV) {
+        .Some(p) => {
+            let t = p.trim()
+            if t.is_empty() { fail config_err("$CONFIG_ENV is empty") }
+            t.clone()
+        }
+        .None => {
+            let base = match env.get("XDG_CONFIG_HOME") {
+                .Some(x) if !x.trim().is_empty() => x.trim().clone()
+                _ => match env.get("HOME") {
+                    .Some(h) if !h.trim().is_empty() => std.path.join(h.trim(), ".config")
+                    _ => fail config_err("neither XDG_CONFIG_HOME nor HOME is set")
+                }
+            }
+            std.path.join(std.path.join(base, "sitescry"), "config.toml")
+        }
+    }
+}
+
+/// Read settings from the config file (when present) and then the environment.
+pub fn load_settings(env: std.sys.EnvMap) -> Settings needs { std.sys.Fs } fails { ConfigError } {
+    let path = config_path(env)?
+    let explicit = env.get(CONFIG_ENV).is_some()
+    let bytes: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded(path, MAX_CONFIG_BYTES)
+    let settings = Settings {}
+    match bytes {
+        .Some(b) => settings = parse_config(std.text.from_utf8_lossy(b.into_vec()))?
+        .None => if explicit { fail config_err("cannot read the config file at $path") }
+    }
+    settings_from_env(mut settings, env)?
+    settings
+}
+
+/// The config keys sitescry understands: one flat TOML table, strict on unknown names.
+pub const CONFIG_KEYS: [str; 10] = [
+    "proxy", "timeout", "workers", "user_agent", "allow_private_network", "engine"
+    "respect_robots", "fail_if_blocked", "ndjson", "cookies"
+]
+
+/// Parse a flat TOML config document. Comments and basic/literal quoted strings are supported;
+/// tables, arrays, duplicate keys and unknown keys are refused with a line number.
+pub fn parse_config(text: str) -> Settings fails { ConfigError } {
+    let s = Settings {}
+    let allowed: Vec<str> = [k.clone() for k in CONFIG_KEYS]
+    let seen: Vec<str> = []
+    let line_no: u64 = 0
+    for raw in text.lines() {
+        line_no += 1
+        let line = strip_comment(raw).trim()
+        if line.is_empty() { continue }
+        if line.starts_with("[") { fail config_err("config line $line_no: tables are not supported") }
+        let eq: Option<u64> = try line.find("=")
+        let .Some(at) = eq else { fail config_err("config line $line_no: write key = value") }
+        let key = line[..at].trim()
+        if !is_key(key) { fail config_err("config line $line_no: bad key name") }
+        if !allowed.contains(key) { fail config_err("config line $line_no: unknown config key: $key") }
+        if seen.contains(key) { fail config_err("config line $line_no: duplicate config key: $key") }
+        seen.push(key.clone())
+        let val = line[at + 1..].trim()
+        if val.is_empty() { fail config_err("config line $line_no: $key needs a value") }
+        apply_value(mut s, key, val, line_no)?
+    }
+    s
+}
+
+/// Strip a `#` comment outside a quoted string. Quotes and `#` are ASCII, so byte slicing is safe.
+priv fn strip_comment(line: str) -> str {
+    let raw: [u8] = line
+    let quote: u8 = 0
+    let out = ""
+    for i in 0..raw.len() {
+        let b = raw[i]
+        if quote != 0 {
+            out.push(line[i..i + 1])
+            if b == quote { quote = 0 }
+            continue
+        }
+        if b == 0x22 || b == 0x27 { quote = b; out.push(line[i..i + 1]); continue }
+        if b == 0x23 { return out }
+        out.push(line[i..i + 1])
+    }
+    out
+}
+
+/// A bare TOML key: letters, digits and underscores, starting with a letter or underscore.
+priv fn is_key(key: str) -> bool {
+    if key.is_empty() { return false }
+    let first = key.byte(0)
+    if !((first >= 0x41 && first <= 0x5a) || (first >= 0x61 && first <= 0x7a) || first == 0x5f) { return false }
+    for i in 1..key.len() {
+        let b = key.byte(i)
+        if !((b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || (b >= 0x30 && b <= 0x39) || b == 0x5f) { return false }
+    }
+    true
+}
+
+/// A TOML string literal: `"..."` with basic escapes, or `'...'` verbatim.
+priv fn toml_string(val: str) -> str fails { ConfigError } {
+    if val.starts_with("'") && val.ends_with("'") && val.len() >= 2 {
+        return val[1..val.len() - 1].clone()
+    }
+    if !val.starts_with("\"") || !val.ends_with("\"") || val.len() < 2 {
+        fail config_err("expected a quoted TOML string")
+    }
+    let body = val[1..val.len() - 1]
+    let out = ""
+    let i: u64 = 0
+    while i < body.len() {
+        if body.byte(i) == 0x5c {
+            i += 1
+            if i >= body.len() { fail config_err("unterminated escape in a string") }
+            match body[i..i + 1] {
+                "n" => out.push("\n")
+                "t" => out.push("\t")
+                "r" => out.push("\r")
+                "\"" => out.push("\"")
+                "\\" => out.push("\\")
+                _ => fail config_err("unknown escape in a string")
+            }
+            i += 1
+            continue
+        }
+        out.push(body[i..i + 1])
+        i += 1
+    }
+    out
+}
+
+/// Assign one parsed TOML value, checking its type and range.
+priv fn apply_value(mut s: Settings, key: str, val: str, line_no: u64) fails { ConfigError } {
+    let bad = "config line $line_no: $key has the wrong type".clone()
+    match key {
+        "proxy" => s.proxy = .Some(toml_string(val) catch { _ => fail config_err(bad) })
+        "user_agent" => s.user_agent = .Some(toml_string(val) catch { _ => fail config_err(bad) })
+        "cookies" => s.cookies = .Some(toml_string(val) catch { _ => fail config_err(bad) })
+        "engine" => {
+            let name = toml_string(val) catch { _ => fail config_err(bad) }
+            s.engine = .Some(match name {
+                "static" => .Static
+                "auto" => .Auto
+                "browser" => .Browser
+                _ => fail config_err("config line $line_no: engine takes static, auto or browser")
+            })
+        }
+        "timeout" => {
+            let t = std.num.parse_f64(val) catch { std.Malformed { .. } => fail config_err(bad) }
+            if !(t > 0.0) || t > 86_400.0 { fail config_err("config line $line_no: timeout must be more than 0 and at most 86400") }
+            s.timeout_s = .Some(t)
+        }
+        "workers" => {
+            let n = std.num.parse_u64(val) catch { std.Malformed { .. } | std.Overflow { .. } => fail config_err(bad) }
+            if n < 1 || n > 256 { fail config_err("config line $line_no: workers must be between 1 and 256") }
+            s.workers = .Some(n)
+        }
+        "allow_private_network" => s.allow_private = .Some(parse_bool(val, key, line_no)?)
+        "respect_robots" => s.respect_robots = .Some(parse_bool(val, key, line_no)?)
+        "fail_if_blocked" => s.fail_if_blocked = .Some(parse_bool(val, key, line_no)?)
+        "ndjson" => s.ndjson = .Some(parse_bool(val, key, line_no)?)
+        _ => fail config_err("config line $line_no: unknown config key: $key")
+    }
+}
+
+priv fn parse_bool(val: str, key: str, line_no: u64) -> bool fails { ConfigError } {
+    if val == "true" { return true }
+    if val == "false" { return false }
+    fail config_err("config line $line_no: $key must be true or false")
+}
+
+/// Override settings with the `SITESCRY_*` environment variables. Only known names are read.
+/// Invalid values fail with the variable's name, never with its value.
+pub fn settings_from_env(mut s: Settings, env: std.sys.EnvMap) fails { ConfigError } {
+    match env.get("SITESCRY_PROXY") {
+        .Some(p) => if !p.trim().is_empty() { s.proxy = .Some(p.trim().clone()) }
+        .None => match env.get("SCRAPALYSER_PROXY") {
+            .Some(p) => if !p.trim().is_empty() { s.proxy = .Some(p.trim().clone()) }
+            .None => {}
+        }
+    }
+    match env.get("SITESCRY_COOKIES") { .Some(p) => if !p.trim().is_empty() { s.cookies = .Some(p.trim().clone()) }, .None => {} }
+    match env.get("SITESCRY_USER_AGENT") { .Some(u) => if !u.trim().is_empty() { s.user_agent = .Some(u.trim().clone()) }, .None => {} }
+    match env.get("SITESCRY_ALLOW_PRIVATE_NETWORK") { .Some(v) => s.allow_private = .Some(env_bool(v, "SITESCRY_ALLOW_PRIVATE_NETWORK")?), .None => {} }
+    match env.get("SITESCRY_RESPECT_ROBOTS") { .Some(v) => s.respect_robots = .Some(env_bool(v, "SITESCRY_RESPECT_ROBOTS")?), .None => {} }
+    match env.get("SITESCRY_FAIL_IF_BLOCKED") { .Some(v) => s.fail_if_blocked = .Some(env_bool(v, "SITESCRY_FAIL_IF_BLOCKED")?), .None => {} }
+    match env.get("SITESCRY_NDJSON") { .Some(v) => s.ndjson = .Some(env_bool(v, "SITESCRY_NDJSON")?), .None => {} }
+    match env.get("SITESCRY_TIMEOUT") {
+        .Some(v) => {
+            let t = std.num.parse_f64(v.trim()) catch { std.Malformed { .. } => fail config_err("SITESCRY_TIMEOUT must be a number of seconds") }
+            if !(t > 0.0) || t > 86_400.0 { fail config_err("SITESCRY_TIMEOUT must be more than 0 and at most 86400") }
+            s.timeout_s = .Some(t)
+        }
+        .None => {}
+    }
+    match env.get("SITESCRY_WORKERS") {
+        .Some(v) => {
+            let n = std.num.parse_u64(v.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => fail config_err("SITESCRY_WORKERS must be a whole number") }
+            if n < 1 || n > 256 { fail config_err("SITESCRY_WORKERS must be between 1 and 256") }
+            s.workers = .Some(n)
+        }
+        .None => {}
+    }
+    match env.get("SITESCRY_ENGINE") {
+        .Some(v) => s.engine = .Some(match v.trim() {
+            "static" => .Static
+            "auto" => .Auto
+            "browser" => .Browser
+            _ => fail config_err("SITESCRY_ENGINE takes static, auto or browser")
+        })
+        .None => {}
+    }
+}
+
+priv fn env_bool(v: str, name: str) -> bool fails { ConfigError } {
+    let t = std.text.ascii_lower_str(v.trim())
+    if t == "1" || t == "true" || t == "yes" || t == "on" { return true }
+    if t == "0" || t == "false" || t == "no" || t == "off" { return false }
+    fail config_err("$name must be true or false")
+}
+
+/// A short description of where settings came from, for `sitescry doctor`.
+pub fn settings_summary(s: Settings) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    match s.proxy { .Some(_) => out.push(("proxy", "set")), .None => {} }
+    match s.timeout_s { .Some(v) => out.push(("timeout", "${v}")), .None => {} }
+    match s.workers { .Some(v) => out.push(("workers", "${v}")), .None => {} }
+    match s.user_agent { .Some(_) => out.push(("user_agent", "set")), .None => {} }
+    match s.allow_private { .Some(_) => out.push(("allow_private_network", "set")), .None => {} }
+    match s.engine { .Some(_) => out.push(("engine", "set")), .None => {} }
+    match s.respect_robots { .Some(_) => out.push(("respect_robots", "set")), .None => {} }
+    match s.fail_if_blocked { .Some(_) => out.push(("fail_if_blocked", "set")), .None => {} }
+    match s.ndjson { .Some(_) => out.push(("ndjson", "set")), .None => {} }
+    match s.cookies { .Some(_) => out.push(("cookies", "set")), .None => {} }
+    out
+}
