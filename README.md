@@ -358,12 +358,21 @@ minute, as Chrome does, since an agent asks for the same few sites again and aga
 | `--cookies FILE` | A browser's cookies, as its JSON export or a cookies.txt; each goes only to its own domain |
 | `--allow-private-network` | Allow private and loopback addresses |
 | `--fail-if-blocked` | Exit with status 3 when a page is blocked |
+| `--explain` | After each text report, print "How to get this page": concrete next steps |
 | `--respect-robots` | With `--search` (and for `fetch`), ask for no page that robots.txt disallows |
 | `--version`, `--help` | Print the version or the help |
 
 `sitescry --help` prints the same list with the page options. `$SCRAPALYSER_PROXY` and
 `$SCRAPALYSER_BROWSER_HELPER`, the names from before the rename, are still read when the new ones
 are unset.
+
+## --explain
+
+`--explain` appends a short "How to get this page" list to each text report. The steps come from
+the verdict's action and the page's facts, most useful first: which engine to use, whether a
+residential address or login cookies are needed, what the rate limit headers and crawl-delay ask
+for, and where the page's data can be read without a browser. A captcha block always ends the
+same way: sitescry does not solve captchas — use the site's API or an official export.
 
 ## JSON output
 

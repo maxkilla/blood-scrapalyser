@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### --explain
+- `--explain` appends a "How to get this page" list to each text report: concrete next steps from
+  the verdict's action and the page's facts (which engine, residential addresses, login cookies,
+  rate limit headers, crawl-delay, embedded data or API endpoints instead of JavaScript). A captcha
+  block says plainly that sitescry does not solve captchas.
+
 ### Agents
 - `install.sh --all` gives every coding agent on the machine the skill and the MCP server: Claude
   Code, Codex, Gemini CLI (with their own `mcp add` commands, or their config files when the
