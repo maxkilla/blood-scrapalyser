@@ -64,31 +64,90 @@ while [ ! -f "$work/port" ]; do
 done
 base="http://127.0.0.1:$(cat "$work/port")"
 
-# A claude command that records what it is asked.
-mkdir -p "$work/fakebin"
-cat > "$work/fakebin/claude" <<EOF
+# A PATH with only the tools install.sh uses, so that no real agent on this machine is touched,
+# and stand-in agent commands that record what they are asked.
+mkdir -p "$work/sysbin" "$work/fakebin" "$work/clibin"
+for t in sh cat cp mv rm mkdir chmod cut sed grep tail tr dirname basename mktemp uname tar gzip \
+    curl wget sha256sum shasum python3 env cmp; do
+    for p in "/usr/bin/$t" "/bin/$t" "$(command -v "$t" 2>/dev/null)"; do
+        [ -x "$p" ] && { ln -s "$p" "$work/sysbin/$t"; break; }
+    done
+done
+stub() { # dir, name: answers "mcp get" with "none" and logs every other call
+    cat > "$1/$2" <<EOF
 #!/bin/sh
 [ "\$1 \$2" = "mcp get" ] && exit 1
-printf '%s\n' "\$*" >> "$work/claude.log"
+printf '%s\n' "\$*" >> "$work/$2.log"
 EOF
-chmod +x "$work/fakebin/claude"
+    chmod +x "$1/$2"
+}
+stub "$work/fakebin" claude
+stub "$work/clibin" codex
+stub "$work/clibin" gemini
 
 run() {
-    env HOME="$work/home" PATH="$work/fakebin:$PATH" SITESCRY_RELEASES="$base/releases" \
+    env HOME="$work/home" PATH="$work/fakebin:$work/sysbin" SITESCRY_RELEASES="$base/releases" \
         SITESCRY_RAW="$base/raw" "$@"
 }
 
-# 1. Latest release, binary, skill for Claude Code and the shared agents folder, MCP.
-if run sh "$repo/install.sh" --claude --skill agents --bin-dir "$work/bin" > "$work/out1" 2>&1; then
-    ok "install.sh --claude --skill agents succeeds"
+# 1. --all on a machine with Claude Code (command), Codex, Gemini CLI, Cursor, Copilot and Kiro
+# (folders only), with an AGENTS.md section.
+home="$work/home"
+mkdir -p "$home/.codex" "$home/.gemini" "$home/.cursor" "$home/.copilot" "$home/.kiro"
+printf '[model]\nname = "x"\n' > "$home/.codex/config.toml"
+printf '{"mcpServers": {"other": {"command": "other"}}, "theme": "dark"}\n' > "$home/.cursor/mcp.json"
+printf '# Project notes\n' > "$work/AGENTS.md"
+if run sh "$repo/install.sh" --all --agents-md "$work/AGENTS.md" --bin-dir "$work/bin" > "$work/out1" 2>&1; then
+    ok "install.sh --all succeeds"
 else
-    bad "install.sh --claude --skill agents succeeds"; cat "$work/out1"
+    bad "install.sh --all succeeds"; cat "$work/out1"
 fi
-check "the binary is installed and runs" "'$work/bin/sitescry' --version >/dev/null"
-check "the skill is in ~/.claude/skills" "[ -f '$work/home/.claude/skills/sitescry/SKILL.md' ] && [ -f '$work/home/.claude/skills/sitescry/references/report.md' ]"
-check "the skill is in ~/.agents/skills" "[ -f '$work/home/.agents/skills/sitescry/SKILL.md' ]"
-check "the MCP server is registered with Claude Code" "grep -qx 'mcp add --scope user sitescry -- $work/bin/sitescry mcp' '$work/claude.log'"
-check "an MCP snippet for other clients is printed" "grep -q '\"command\": \"$work/bin/sitescry\"' '$work/out1'"
+b="$work/bin/sitescry"
+json() { python3 -I -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if ($2) else 1)" "$1"; }
+check "the binary is installed and runs" "'$b' --version >/dev/null"
+check "the skill is in ~/.claude/skills" "[ -f '$home/.claude/skills/sitescry/SKILL.md' ] && [ -f '$home/.claude/skills/sitescry/references/report.md' ]"
+check "the skill is in ~/.agents/skills" "[ -f '$home/.agents/skills/sitescry/SKILL.md' ]"
+check "the skill is in ~/.kiro/skills" "[ -f '$home/.kiro/skills/sitescry/SKILL.md' ]"
+check "claude: MCP server added with claude mcp add" "grep -qx 'mcp add --scope user sitescry -- $b mcp' '$work/claude.log'"
+check "codex: MCP server appended to config.toml" "grep -qx '\[mcp_servers.sitescry\]' '$home/.codex/config.toml' && grep -qx 'command = \"$b\"' '$home/.codex/config.toml' && grep -q '^name = \"x\"' '$home/.codex/config.toml'"
+check "gemini: MCP server in settings.json" "json '$home/.gemini/settings.json' 'd[\"mcpServers\"][\"sitescry\"] == {\"command\": \"$b\", \"args\": [\"mcp\"]}'"
+check "cursor: MCP server in mcp.json, other settings kept" "json '$home/.cursor/mcp.json' 'd[\"mcpServers\"][\"sitescry\"][\"command\"] == \"$b\" and \"other\" in d[\"mcpServers\"] and d[\"theme\"] == \"dark\"'"
+check "cursor: mcp.json backed up" "[ -f '$home/.cursor/mcp.json.bak' ]"
+check "copilot: local MCP server with all tools" "json '$home/.copilot/mcp-config.json' 'd[\"mcpServers\"][\"sitescry\"] == {\"type\": \"local\", \"command\": \"$b\", \"args\": [\"mcp\"], \"env\": {}, \"tools\": [\"*\"]}'"
+check "kiro: MCP snippet pointed to" "grep -q '^kiro: add the MCP server' '$work/out1'"
+check "AGENTS.md gains a sitescry section, notes kept" "grep -q '^# Project notes' '$work/AGENTS.md' && grep -q '<!-- sitescry:start -->' '$work/AGENTS.md' && grep -q 'verdict.strategy' '$work/AGENTS.md'"
+check "an MCP snippet for other clients is printed" "grep -q '\"command\": \"$b\"' '$work/out1'"
+
+# 1b. Again: nothing is added twice.
+run sh "$repo/install.sh" --all --agents-md "$work/AGENTS.md" --bin-dir "$work/bin" > "$work/out1b" 2>&1 || bad "second --all run succeeds"
+check "codex: no second sitescry table" "[ \$(grep -c 'mcp_servers.sitescry' '$home/.codex/config.toml') = 1 ]"
+check "codex, gemini, cursor, copilot: left as they are" "[ \$(grep -c 'already has an MCP server named sitescry' '$work/out1b') = 4 ]"
+check "AGENTS.md: no second section" "[ \$(grep -c 'sitescry:start' '$work/AGENTS.md') = 1 ]"
+
+# 1c. Codex and Gemini CLI installed: their own commands add the server.
+if env HOME="$work/home2" PATH="$work/clibin:$work/bin:$work/sysbin" SITESCRY_RAW="$base/raw" \
+    sh "$repo/install.sh" --no-binary --agent codex --agent gemini > "$work/out1c" 2>&1; then
+    check "codex: codex mcp add" "grep -qx 'mcp add sitescry -- $b mcp' '$work/codex.log'"
+    check "gemini: gemini mcp add --scope user" "grep -qx 'mcp add --scope user sitescry $b mcp' '$work/gemini.log'"
+    check "the skill goes to ~/.agents/skills once" "[ -f '$work/home2/.agents/skills/sitescry/SKILL.md' ] && [ \$(grep -c 'Installed the skill' '$work/out1c') = 1 ]"
+else
+    bad "--agent codex --agent gemini with their commands"; cat "$work/out1c"
+fi
+
+# 1d. A config file with comments is left alone.
+mkdir -p "$work/home3/.cursor"
+printf '{\n  // mine\n  "mcpServers": {}\n}\n' > "$work/home3/.cursor/mcp.json"
+cp "$work/home3/.cursor/mcp.json" "$work/jsonc"
+env HOME="$work/home3" PATH="$work/bin:$work/sysbin" SITESCRY_RAW="$base/raw" \
+    sh "$repo/install.sh" --no-binary --agent cursor > "$work/out1d" 2>&1 || bad "--agent cursor on a file with comments runs"
+check "cursor: a file with comments is left alone" "grep -q 'is not plain JSON' '$work/out1d' && cmp -s '$work/jsonc' '$work/home3/.cursor/mcp.json'"
+
+# 1e. An unknown agent is refused before anything is downloaded.
+if run sh "$repo/install.sh" --agent nope --bin-dir "$work/bin5" > "$work/out1e" 2>&1; then
+    bad "an unknown agent fails"
+else
+    check "an unknown agent fails" "grep -q 'unknown agent: nope' '$work/out1e' && [ ! -e '$work/bin5' ]"
+fi
 
 # 2. A download that does not match its checksum is refused and installs nothing.
 cp "$work/root/releases/download/$tag/$name.sha256" "$work/good.sha256"
@@ -101,7 +160,7 @@ fi
 cp "$work/good.sha256" "$work/root/releases/download/$tag/$name.sha256"
 
 # 3. No published release: a clear message.
-if env HOME="$work/home" SITESCRY_RELEASES="$base/nothing" sh "$repo/install.sh" --bin-dir "$work/bin3" > "$work/out3" 2>&1; then
+if env HOME="$work/home" PATH="$work/sysbin" SITESCRY_RELEASES="$base/nothing" sh "$repo/install.sh" --bin-dir "$work/bin3" > "$work/out3" 2>&1; then
     bad "no published release fails"
 else
     check "no published release fails with a message" "grep -q 'no published release found' '$work/out3'"
@@ -120,7 +179,7 @@ if [ -n "${SITESCRY_BIN:-}" ]; then
         '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"install-test","version":"0"}}}' \
         '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
         '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-        | "$work/bin/sitescry" mcp | python3 -I -c '
+        | "$b" mcp | python3 -I -c '
 import json, sys
 for line in sys.stdin:
     m = json.loads(line)

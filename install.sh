@@ -1,9 +1,10 @@
 #!/bin/sh
 # Install sitescry from a GitHub release: the binary, and optionally the agent skill and the MCP
-# server in Claude Code.
+# server for the coding agents on this machine.
 #
 #   curl -fsSL https://raw.githubusercontent.com/maxkilla/sitescry/main/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/maxkilla/sitescry/main/install.sh | sh -s -- --claude
+#   curl -fsSL https://raw.githubusercontent.com/maxkilla/sitescry/main/install.sh | sh -s -- --all
+#   curl -fsSL https://raw.githubusercontent.com/maxkilla/sitescry/main/install.sh | sh -s -- --agent codex
 #
 # Run with --help for the options.
 set -eu
@@ -14,6 +15,8 @@ RAW="${SITESCRY_RAW:-https://raw.githubusercontent.com/$REPO}"
 VERSION="${SITESCRY_VERSION:-latest}"
 BIN_DIR="${SITESCRY_BIN_DIR:-$HOME/.local/bin}"
 SKILLS=""
+AGENTS=""
+AGENTS_MD=""
 MCP_CLAUDE=0
 BINARY=1
 
@@ -23,17 +26,29 @@ Install sitescry (https://github.com/maxkilla/sitescry).
 
 Usage: install.sh [options]
 
+  --all             The skill and MCP server for every agent found on this machine, plus the
+                    shared ~/.agents/skills folder
+  --agent NAME      The skill and MCP server for one agent. Repeat for several:
+                      claude    ~/.claude/skills, claude mcp add
+                      codex     ~/.agents/skills, codex mcp add (or ~/.codex/config.toml)
+                      gemini    ~/.agents/skills, gemini mcp add (or ~/.gemini/settings.json)
+                      cursor    ~/.agents/skills, ~/.cursor/mcp.json
+                      copilot   ~/.agents/skills, ~/.copilot/mcp-config.json (Copilot CLI, VS Code)
+                      kiro      ~/.kiro/skills (MCP: printed for you to add)
+                      agents    ~/.agents/skills only: OpenCode, Windsurf/Devin, Goose, Cline,
+                                Roo Code, Amp, Zed, Warp and the others that read it
+  --claude          Same as --agent claude
+  --skill WHERE     The skill only: claude, agents or a directory. Repeat for several.
+  --mcp-claude      The MCP server in Claude Code only
+  --agents-md FILE  Add a short sitescry section to an AGENTS.md-style file, for agents that
+                    read instructions but not skills (skipped if the file already has it)
   --version TAG     Release to install, such as v0.3.0 (default: the latest published release)
   --bin-dir DIR     Where the binary goes (default: ~/.local/bin)
-  --skill WHERE     Also install the agent skill. WHERE is claude (~/.claude/skills),
-                    agents (~/.agents/skills, read by Codex, Cursor, OpenCode, Gemini CLI and
-                    others) or a directory. Repeat for several.
-  --mcp-claude      Register `sitescry mcp` with Claude Code (claude mcp add --scope user)
-  --claude          Same as --skill claude --mcp-claude
-  --no-binary       Skip the binary; install only the skill (uses the sitescry on PATH for MCP)
+  --no-binary       Skip the binary; set up agents for the sitescry already on PATH
   -h, --help        This help
 
-Binaries exist for Linux x86-64 and macOS arm64 (Apple silicon).
+Binaries exist for Linux x86-64 and macOS arm64 (Apple silicon). Existing MCP entries named
+sitescry are left as they are; a config file is backed up to FILE.bak before it is changed.
 EOF
 }
 
@@ -47,11 +62,49 @@ while [ $# -gt 0 ]; do
         --skill) [ $# -ge 2 ] || die "--skill needs claude, agents or a directory"; SKILLS="$SKILLS
 $2"; shift 2 ;;
         --mcp-claude) MCP_CLAUDE=1; shift ;;
-        --claude) SKILLS="$SKILLS
-claude"; MCP_CLAUDE=1; shift ;;
+        --claude) AGENTS="$AGENTS claude"; shift ;;
+        --agent) [ $# -ge 2 ] || die "--agent needs a name (see --help)"; AGENTS="$AGENTS $2"; shift 2 ;;
+        --all) AGENTS="$AGENTS all"; shift ;;
+        --agents-md) [ $# -ge 2 ] || die "--agents-md needs a file"; AGENTS_MD="$2"; shift 2 ;;
         --no-binary) BINARY=0; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; die "unknown option: $1" ;;
+    esac
+done
+
+has() { command -v "$1" >/dev/null 2>&1; }
+CODEX_DIR="${CODEX_HOME:-$HOME/.codex}"
+COPILOT_DIR="${COPILOT_HOME:-$HOME/.copilot}"
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+
+# --all: each agent with its command or its folder on this machine, and the shared folder.
+picked=""
+for a in $AGENTS; do
+    case "$a" in
+        all)
+            { has claude || [ -d "$CLAUDE_DIR" ]; } && picked="$picked claude"
+            { has codex || [ -d "$CODEX_DIR" ]; } && picked="$picked codex"
+            { has gemini || [ -d "$HOME/.gemini" ]; } && picked="$picked gemini"
+            { has cursor || has cursor-agent || [ -d "$HOME/.cursor" ]; } && picked="$picked cursor"
+            { has copilot || [ -d "$COPILOT_DIR" ]; } && picked="$picked copilot"
+            { has kiro-cli || [ -d "$HOME/.kiro" ]; } && picked="$picked kiro"
+            picked="$picked agents" ;;
+        claude|codex|gemini|cursor|copilot|kiro|agents) picked="$picked $a" ;;
+        *) die "unknown agent: $a (claude, codex, gemini, cursor, copilot, kiro, agents or all)" ;;
+    esac
+done
+AGENTS=""
+for a in $picked; do
+    case " $AGENTS " in *" $a "*) ;; *) AGENTS="$AGENTS $a" ;; esac
+done
+for a in $AGENTS; do
+    case "$a" in
+        claude) SKILLS="$SKILLS
+claude"; MCP_CLAUDE=1 ;;
+        kiro) SKILLS="$SKILLS
+$HOME/.kiro/skills" ;;
+        *) SKILLS="$SKILLS
+agents" ;;
     esac
 done
 
@@ -124,7 +177,8 @@ fi
 
 # The skill: from the release archive, else from the checkout this script sits in, else from
 # GitHub at the tag (or main).
-if [ -n "$SKILLS" ]; then
+skill_dirs=""
+if [ -n "$SKILLS" ] || [ -n "$AGENTS_MD" ]; then
     if [ -z "$skill_src" ]; then
         here=$(dirname "$0")
         if [ "$(basename "$0")" = install.sh ] && [ -f "$here/skills/sitescry/SKILL.md" ]; then
@@ -142,36 +196,154 @@ if [ -n "$SKILLS" ]; then
             skill_src="$tmp/skill"
         fi
     fi
-    printf '%s\n' "$SKILLS" | while IFS= read -r where; do
-        [ -n "$where" ] || continue
+    done_dirs=" "
+    old_ifs=$IFS
+    IFS='
+'
+    for where in $SKILLS; do
+        IFS=$old_ifs
         case "$where" in
-            claude) dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills" ;;
+            claude) dir="$CLAUDE_DIR/skills" ;;
             agents) dir="$HOME/.agents/skills" ;;
             *) dir="$where" ;;
         esac
+        case "$done_dirs" in *" $dir "*) continue ;; esac
+        done_dirs="$done_dirs$dir "
         mkdir -p "$dir/sitescry"
         cp -R "$skill_src/." "$dir/sitescry/"
         say "Installed the skill to $dir/sitescry"
+        [ -n "$skill_dirs" ] || skill_dirs="$dir/sitescry"
     done
+    IFS=$old_ifs
 fi
 
-if [ "$MCP_CLAUDE" = 1 ]; then
-    if [ -z "$bin" ]; then
-        say "Skipped the MCP server: no sitescry binary installed or on PATH"
-    elif ! command -v claude >/dev/null 2>&1; then
-        say "Skipped the MCP server: the claude command is not on PATH"
-    elif claude mcp get sitescry >/dev/null 2>&1; then
-        say "Claude Code already has an MCP server named sitescry; left it as it is"
+# Adds sitescry to a JSON config's server table, keeping everything else. Exit 0 added, 3 there
+# already, 4 not plain JSON (a file with comments, say), 5 no python3.
+add_json() { # file, table, style (plain or copilot)
+    has python3 || return 5
+    python3 -I - "$1" "$2" "$3" "$bin" <<'PY'
+import json, os, shutil, sys
+path, table, style, binary = sys.argv[1:5]
+data = {}
+if os.path.exists(path):
+    try:
+        with open(path) as f:
+            text = f.read()
+        data = json.loads(text) if text.strip() else {}
+    except ValueError:
+        sys.exit(4)
+    if not isinstance(data, dict):
+        sys.exit(4)
+servers = data.setdefault(table, {})
+if not isinstance(servers, dict):
+    sys.exit(4)
+if "sitescry" in servers:
+    sys.exit(3)
+entry = {"command": binary, "args": ["mcp"]}
+if style == "copilot":
+    entry = {"type": "local", "command": binary, "args": ["mcp"], "env": {}, "tools": ["*"]}
+servers["sitescry"] = entry
+os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+if os.path.exists(path):
+    shutil.copy2(path, path + ".bak")
+with open(path + ".tmp", "w") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+os.replace(path + ".tmp", path)
+PY
+}
+
+json_mcp() { # agent name, file, table, style
+    if add_json "$2" "$3" "$4"; then say "$1: registered the MCP server in $2"
     else
-        claude mcp add --scope user sitescry -- "$bin" mcp >/dev/null
-        say "Registered the sitescry MCP server with Claude Code (user scope)"
+        case $? in
+            3) say "$1: $2 already has an MCP server named sitescry; left it as it is" ;;
+            4) say "$1: $2 is not plain JSON, so it was left alone. Add sitescry to \"$3\" yourself (see below)" ;;
+            5) say "$1: needs python3 to edit $2. Add sitescry to \"$3\" yourself (see below)" ;;
+            *) say "$1: could not write $2" ;;
+        esac
+    fi
+}
+
+# MCP servers, with each agent's own command where it has one. Commands get no standard input,
+# which is this script itself under curl | sh.
+mcp_for() {
+    case "$1" in
+        claude)
+            if ! has claude; then say "claude: the claude command is not on PATH; MCP server skipped"
+            elif claude mcp get sitescry >/dev/null 2>&1 </dev/null; then say "claude: already has an MCP server named sitescry; left it as it is"
+            elif claude mcp add --scope user sitescry -- "$bin" mcp >/dev/null </dev/null; then say "claude: registered the MCP server (user scope)"
+            else say "claude: claude mcp add failed"
+            fi ;;
+        codex)
+            if grep -q '^\[mcp_servers\.sitescry\]' "$CODEX_DIR/config.toml" 2>/dev/null; then
+                say "codex: $CODEX_DIR/config.toml already has an MCP server named sitescry; left it as it is"
+            elif has codex; then
+                if codex mcp add sitescry -- "$bin" mcp >/dev/null </dev/null; then say "codex: registered the MCP server"
+                else say "codex: codex mcp add failed"
+                fi
+            else
+                mkdir -p "$CODEX_DIR"
+                [ -f "$CODEX_DIR/config.toml" ] && cp "$CODEX_DIR/config.toml" "$CODEX_DIR/config.toml.bak"
+                esc=$(printf '%s' "$bin" | sed 's/\\/\\\\/g; s/"/\\"/g')
+                printf '\n[mcp_servers.sitescry]\ncommand = "%s"\nargs = ["mcp"]\n' "$esc" >> "$CODEX_DIR/config.toml"
+                say "codex: registered the MCP server in $CODEX_DIR/config.toml"
+            fi ;;
+        gemini)
+            if has gemini; then
+                if grep -q '"sitescry"' "$HOME/.gemini/settings.json" 2>/dev/null; then
+                    say "gemini: ~/.gemini/settings.json already names sitescry; left it as it is"
+                elif gemini mcp add --scope user sitescry "$bin" mcp >/dev/null </dev/null; then say "gemini: registered the MCP server (user scope)"
+                else say "gemini: gemini mcp add failed"
+                fi
+            else json_mcp gemini "$HOME/.gemini/settings.json" mcpServers plain
+            fi ;;
+        cursor) json_mcp cursor "$HOME/.cursor/mcp.json" mcpServers plain ;;
+        copilot) json_mcp copilot "$COPILOT_DIR/mcp-config.json" mcpServers copilot ;;
+        kiro) say "kiro: add the MCP server in Kiro's MCP settings (snippet below)" ;;
+        agents) ;;
+    esac
+}
+
+[ "$MCP_CLAUDE" = 1 ] && case " $AGENTS " in *" claude "*) ;; *) AGENTS="$AGENTS claude" ;; esac
+if [ -n "$AGENTS" ]; then
+    if [ -z "$bin" ]; then
+        say "MCP servers skipped: no sitescry binary installed or on PATH"
+    else
+        for a in $AGENTS; do mcp_for "$a"; done
+    fi
+fi
+
+if [ -n "$AGENTS_MD" ]; then
+    if grep -q '<!-- sitescry:start -->' "$AGENTS_MD" 2>/dev/null; then
+        say "$AGENTS_MD already has a sitescry section; left it as it is"
+    else
+        skill_ref="${skill_dirs:-https://github.com/$REPO/blob/main/skills/sitescry}/SKILL.md"
+        mkdir -p "$(dirname "$AGENTS_MD")"
+        [ -s "$AGENTS_MD" ] && printf '\n' >> "$AGENTS_MD"
+        cat >> "$AGENTS_MD" <<EOF
+<!-- sitescry:start -->
+## Scraping and site checks: sitescry
+
+Before scraping a site or spending a browser on it, run \`sitescry URL --json\` (or the MCP tool
+\`scan\`) and act on \`verdict.strategy\`: platform_api (call the API it names), static_fetch
+(\`sitescry fetch URL --markdown\` or \`--json\`), js_rendering (rescan with \`--try-browser\`),
+residential_ip (stop and ask), blocked (stop: a person must solve a captcha). Full guide:
+$skill_ref
+<!-- sitescry:end -->
+EOF
+        say "Added a sitescry section to $AGENTS_MD"
     fi
 fi
 
 if [ -n "$bin" ]; then
     cat <<EOF
 
-For other MCP clients (Claude Desktop, Cursor, ...):
-  { "mcpServers": { "sitescry": { "command": "$bin", "args": ["mcp"] } } }
+For any other MCP client, add a local (stdio) server named sitescry that runs: $bin mcp
+  Most clients (Windsurf/Devin, Kiro, Cline, Roo Code, Claude Desktop):
+    { "mcpServers": { "sitescry": { "command": "$bin", "args": ["mcp"] } } }
+  OpenCode (opencode.json, under "mcp", or "mcp"."servers" in newer versions):
+    "sitescry": { "type": "local", "command": ["$bin", "mcp"] }
+  Goose: goose configure, add a command-line extension that runs: $bin mcp
 EOF
 fi

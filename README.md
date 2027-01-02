@@ -67,23 +67,32 @@ To build from source instead, see [Build from source](#build-from-source).
 ### With an agent
 
 `install.sh` fetches the release binary for this machine, checks its SHA-256 and puts it in
-`~/.local/bin`. `--claude` also installs the agent skill in `~/.claude/skills` and registers the
-MCP server with Claude Code:
+`~/.local/bin`. `--all` also gives every coding agent it finds the agent skill and the MCP server:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/maxkilla/sitescry/main/install.sh | sh -s -- --claude
+curl -fsSL https://raw.githubusercontent.com/maxkilla/sitescry/main/install.sh | sh -s -- --all
 ```
 
-- `--skill agents` puts the skill in `~/.agents/skills`, which Codex, Cursor, OpenCode, Gemini CLI
-  and others read; `--skill DIR` anywhere else. `--version vX.Y.Z` picks a release, `--bin-dir`
-  another folder, `--no-binary` the skill alone.
+| Agent | `--agent` | Skill | MCP server |
+|---|---|---|---|
+| Claude Code | `claude` | `~/.claude/skills` | `claude mcp add --scope user` |
+| Codex | `codex` | `~/.agents/skills` | `codex mcp add`, or `~/.codex/config.toml` |
+| Gemini CLI | `gemini` | `~/.agents/skills` | `gemini mcp add --scope user`, or `~/.gemini/settings.json` |
+| Cursor | `cursor` | `~/.agents/skills` | `~/.cursor/mcp.json` |
+| GitHub Copilot (CLI, VS Code) | `copilot` | `~/.agents/skills` | `~/.copilot/mcp-config.json` |
+| Kiro | `kiro` | `~/.kiro/skills` | printed for you to add |
+| OpenCode, Windsurf/Devin, Goose, Cline, Roo Code, Amp, Zed, Warp and others | `agents` | `~/.agents/skills` | printed for you to add |
+
+- `--all` picks each agent whose command or config folder is on the machine, and always the shared
+  `~/.agents/skills`. An MCP entry already named sitescry is left alone, a config file is backed up
+  to `.bak` before it changes, and a file with comments in it is not touched.
+- `--agents-md FILE` adds a short sitescry section to an `AGENTS.md`-style file, for agents that
+  read instructions but not skills.
+- `--version vX.Y.Z` picks a release, `--bin-dir` another folder, `--no-binary` sets up agents
+  for the sitescry already on `PATH`, `--skill DIR` puts the skill anywhere else.
 - The skill, [`skills/sitescry`](skills/sitescry/SKILL.md), tells an agent when to scan, what to
   do for each verdict and which report fields to read. `npx skills add maxkilla/sitescry` installs
   it for any agent the [skills](https://github.com/vercel-labs/skills) CLI knows.
-- Other MCP clients take `{ "mcpServers": { "sitescry": { "command": "/path/to/sitescry",
-  "args": ["mcp"] } } }`; the script prints it with the real path.
-
-It needs a published release: until one is out, build from source.
 
 ## The verdict
 
