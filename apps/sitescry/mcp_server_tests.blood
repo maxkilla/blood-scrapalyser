@@ -27,3 +27,52 @@ test "every tool has a name, a description and a schema that is one JSON object"
     }
     assert names == ["scan", "search", "fetch"]
 }
+
+test "errors carry a stable code, message and hint" {
+    assert error_code("the page is blocked by antibot (captcha)") == "captcha"
+    assert error_code("the page is blocked by antibot (access_denied)") == "blocked"
+    assert error_code("robots.txt disallows /private") == "robots_disallowed"
+    assert error_code("the browser hangs") == "timeout"
+    assert error_code("--browser cannot start Python 3.11+") == "browser_unavailable"
+    assert error_code("cannot resolve host") == "dns"
+    assert error_code("tls handshake failed") == "tls"
+    assert error_code("private network addresses are refused") == "private_net_denied"
+    assert error_code("the server answered 500") == "fetch_failed"
+    let text = error_text(ToolError { code: "captcha", message: "blocked by captcha" }, .None)
+    assert text.contains("\"code\":\"captcha\"") && text.contains("\"hint\":")
+    let hidden = error_text(ToolError { code: "fetch_failed", message: "user:secret@proxy failed" }, .Some("http://user:secret@proxy:8080"))
+    assert !hidden.contains("secret") && hidden.contains("\"code\":\"fetch_failed\"")
+}
+
+test "summary and fields narrow a scan answer" {
+    assert report_fields("{}")?.is_none()
+    let fields = report_fields("{\"summary\":true}")?
+    assert fields is .Some(f) && f.contains("verdict") && f.contains("status") && !f.contains("redirects")
+    let chosen = report_fields("{\"fields\":\"verdict, status, verdict\"}")?
+    assert chosen is .Some(c) && c == ["verdict", "status"]
+    assert (try report_fields("{\"fields\":\"nope\"}")).is_err()
+    assert (try report_fields("{\"fields\":\"\"}")).is_err()
+}
+
+test "project_json keeps only named top-level fields" {
+    let sample = """
+{
+  "schema_version": 1,
+  "url": "https://a.test/",
+  "verdict": {
+    "strategy": "static_fetch",
+    "reasons": ["plain HTML with {braces} and \\"quotes\\""]
+  },
+  "redirects": [
+    {"url": "https://a.test"}
+  ]
+}
+"""
+    let got = project_json(sample, ["url", "verdict"])
+    assert got.contains("\"url\": \"https://a.test/\"")
+    assert got.contains("\"strategy\": \"static_fetch\"")
+    assert !got.contains("redirects") && !got.contains("schema_version")
+    assert !got.contains(",,") && !got.contains(",\n}")
+    let c = std.json.Cursor.new(got)
+    assert (try c.opt_str("url")) is .Ok(.Some("https://a.test/"))
+}
