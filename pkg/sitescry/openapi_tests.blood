@@ -76,3 +76,30 @@ test "when several specs answer, the earliest address in the list wins" {
     ])
     assert info.found && info.url is .Some("https://shop.test/openapi.json") && info.checked == 2
 }
+
+test "the hunt stops on a spec, a 429, or a run of misses" {
+    let miss = spec_page("u", 404, "")
+    let found = spec_page("u", 200, "{\"openapi\":\"3.0.0\",\"paths\":{}}")
+    let limited = spec_page("u", 429, "")
+    // Nothing tried yet: keep going.
+    assert !hunt_done([])
+    // A spec or a 429 anywhere ends it.
+    assert hunt_done([miss.clone(), miss.clone(), found.clone()])
+    assert hunt_done([miss.clone(), limited.clone(), miss.clone()])
+    // Fewer than the miss cap does not.
+    let few: Vec<SidePage> = [miss.clone() for _ in 0..OPENAPI_MAX_MISSES - 1]
+    assert !hunt_done(few) && trailing_misses(few) == OPENAPI_MAX_MISSES - 1
+    // A sign of life that is not a spec — a page, a login, a redirect — is not a miss.
+    let alive = spec_page("u", 200, "{\"items\":[]}")
+    let login = spec_page("u", 401, "")
+    let hop = spec_page("u", 302, "")
+    assert !is_clean_miss(alive) && !is_clean_miss(login) && !is_clean_miss(hop)
+    let mixed: Vec<SidePage> = [miss.clone(), miss.clone(), alive.clone(), miss.clone()]
+    assert !hunt_done(mixed) && trailing_misses(mixed) == 1
+    // At the cap it does, and a spec in the middle resets the count.
+    let full: Vec<SidePage> = [miss.clone() for _ in 0..OPENAPI_MAX_MISSES]
+    assert hunt_done(full) && trailing_misses(full) == OPENAPI_MAX_MISSES
+    let reset: Vec<SidePage> = [miss.clone(), miss.clone(), found.clone(), miss.clone()]
+    // A spec anywhere ends the hunt, and the trailing misses stop counting at it.
+    assert hunt_done(reset) && trailing_misses(reset) == 1
+}

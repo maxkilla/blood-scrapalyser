@@ -217,7 +217,17 @@ pub fn platform_probes(client: wire.Client, deadline_ns: u64, o: Options, plan: 
 pub fn openapi_probes(client: wire.Client, deadline_ns: u64, o: Options, final_url: str, jar: net.CookieJar) -> (Vec<sitescry.SidePage>, bool)
     needs { wire.Services, wire.Resolver, std.sys.Dns, std.tasks.Tasks } {
     let urls = sitescry.openapi_probe_urls(final_url)
-    let pages = std.tasks.for_n_bounded(urls.len(), urls.len()) { i => side_fetch(client, deadline_ns, o, urls[i], jar, false, sitescry.OPENAPI_PEEK_BYTES) }
+    // One wave of [[sitescry.OPENAPI_MAX_MISSES]] probes at a time: the probes overlap, so a wide
+    // wave is cheaper than many narrow ones even past the worker count. After each wave the hunt
+    // can stop early — a spec found, a 429, or that many empty addresses in a row.
+    let pages: Vec<sitescry.SidePage> = []
+    let at: u64 = 0
+    while at < urls.len() && !sitescry.hunt_done(pages) {
+        let take = std.num.min(sitescry.OPENAPI_MAX_MISSES, urls.len() - at)
+        let chunk = std.tasks.for_n_bounded(take, take) { k => side_fetch(client, deadline_ns, o, urls[at + k], jar, false, sitescry.OPENAPI_PEEK_BYTES) }
+        chunk.drain_with { move page => pages.push(move page) }
+        at += take
+    }
     let limited = pages.any({ page => page.status == 429 })
     (pages, limited)
 }
