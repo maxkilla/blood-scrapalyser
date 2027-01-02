@@ -173,6 +173,8 @@ pub struct Options {
     pub doctor_checks: Option<Vec<str>> = .None
     /// doctor --strict: exit 1 when a check fails.
     pub strict: bool = false
+    /// --explain: remediation steps after each text report.
+    pub explain: bool = false
 }
 
 /// The exit status for a blocked page under --fail-if-blocked.
