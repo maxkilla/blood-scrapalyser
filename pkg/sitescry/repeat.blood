@@ -63,7 +63,12 @@ pub fn with_repeats(r: Report, info: RepeatInfo) -> Report {
         reasons.push("the same in all ${info.runs} scans")
     }
     for x in v.reasons { reasons.push(x.clone()) }
-    out.verdict = .Some(Verdict { strategy, reasons })
+    let action = action_for(strategy)
+    let confidence = if info.stable { CONFIDENCE_HIGH } else { CONFIDENCE_MEDIUM }
+    let evidence: Vec<Evidence> = [e.clone() for e in v.evidence]
+    evidence.push(Evidence { kind: "repeat_runs", value: "${info.runs}" })
+    evidence.push(Evidence { kind: "repeat_blocked", value: "${info.blocked}" })
+    out.verdict = .Some(Verdict { strategy, action, confidence, evidence, reasons })
     out
 }
 

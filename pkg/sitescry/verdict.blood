@@ -8,9 +8,33 @@ pub const STRATEGY_BLOCKED: str = "blocked"
 pub const STRATEGY_API: str = "platform_api"
 
 @derive(std.Json)
+pub struct Evidence { pub kind: str, pub value: str }
+
+pub const ACTION_STATIC: str = "static_fetch"
+pub const ACTION_PLATFORM_API: str = "use_platform_api"
+pub const ACTION_RENDER_JS: str = "render_js"
+pub const ACTION_RESIDENTIAL_PROXY: str = "use_residential_proxy"
+pub const ACTION_SLOW_DOWN: str = "slow_down"
+pub const ACTION_PROVIDE_COOKIES: str = "provide_cookies"
+pub const ACTION_RESPECT_ROBOTS: str = "respect_robots"
+pub const ACTION_STOP_BLOCKED: str = "stop_blocked"
+pub const ACTION_FETCH_TARGET: str = "fetch_target"
+
+pub const CONFIDENCE_HIGH: str = "high"
+pub const CONFIDENCE_MEDIUM: str = "medium"
+pub const CONFIDENCE_LOW: str = "low"
+
+@derive(std.Json)
 pub struct Verdict {
     /// platform_api, static_fetch, js_rendering, residential_ip or blocked.
     pub strategy: str
+    /// The machine-readable next step: use_platform_api, static_fetch, render_js,
+    /// use_residential_proxy, slow_down, provide_cookies, respect_robots, stop_blocked or fetch_target.
+    pub action: str = ACTION_STATIC
+    /// How strong the evidence is: high, medium or low.
+    pub confidence: str = CONFIDENCE_HIGH
+    /// The specific facts behind the decision, as kind/value pairs.
+    pub evidence: Vec<Evidence> = []
     /// The facts behind it, most important first, in plain words.
     pub reasons: Vec<str>
 }
@@ -31,19 +55,47 @@ pub fn strategy_label(strategy: str) -> str {
     }
 }
 
+priv fn ev(kind: str, value: str) -> Evidence { Evidence { kind: kind.clone(), value: value.clone() } }
+
+priv fn push_ev(mut evidence: Vec<Evidence>, kind: str, value: str) {
+    evidence.push(ev(kind, value))
+}
+
+priv fn action_for(strategy: str) -> str {
+    match strategy {
+        "static_fetch" => ACTION_STATIC
+        "js_rendering" => ACTION_RENDER_JS
+        "residential_ip" => ACTION_RESIDENTIAL_PROXY
+        "blocked" => ACTION_STOP_BLOCKED
+        "platform_api" => ACTION_PLATFORM_API
+        _ => ACTION_STATIC
+    }
+}
+
+priv fn finalize(strategy: str, action: str, confidence: str, evidence: Vec<Evidence>, reasons: Vec<str>) -> Verdict {
+    Verdict { strategy: strategy.clone(), action: action.clone(), confidence: confidence.clone(), evidence: evidence.clone(), reasons: reasons.clone() }
+}
+
 priv fn blocked_verdict(r: Report) -> Verdict {
     let reason = match r.blocking { .Some(b) => b.reason.clone(), .None => "access_denied" }
     let by = match r.antibot.name { .Some(n) => " by $n", .None => "" }
-    match reason {
-        "captcha" => Verdict { strategy: STRATEGY_BLOCKED, reasons: ["the page answers with a captcha$by"] }
-        "js_challenge" => Verdict { strategy: STRATEGY_JS, reasons: ["a JavaScript challenge$by must run in a real browser before the page shows"] }
-        "rate_limited" => Verdict { strategy: STRATEGY_RESIDENTIAL, reasons: ["rate limited$by: spread requests over more IPs or slow down"] }
-        "country_blocked" => Verdict { strategy: STRATEGY_RESIDENTIAL, reasons: ["blocked for this country$by: an IP in another country may pass"] }
-        "browser_signature" => Verdict { strategy: STRATEGY_JS, reasons: ["this client's browser signature is refused$by: a real browser may pass"] }
-        "ip_banned" => Verdict { strategy: STRATEGY_RESIDENTIAL, reasons: ["this IP is banned$by: a residential IP may pass"] }
-        "firewall_rule" => Verdict { strategy: STRATEGY_RESIDENTIAL, reasons: ["a firewall rule refuses this request$by: a residential IP may pass"] }
-        _ => Verdict { strategy: STRATEGY_RESIDENTIAL, reasons: ["access denied$by: a datacenter IP is likely refused, a residential one may pass"] }
+    let evidence: Vec<Evidence> = [ev("status", "${r.status}"), ev("blocking_reason", reason.clone())]
+    if r.blocking is .Some(b) {
+        if b.code is .Some(c) { push_ev(mut evidence, "blocking_code", c) }
+        if b.ray_id is .Some(ray) { push_ev(mut evidence, "ray_id", ray) }
     }
+    if r.antibot.name is .Some(n) { push_ev(mut evidence, "antibot", n) }
+    let (strategy, action, confidence, reason_text) = match reason {
+        "captcha" => (STRATEGY_BLOCKED, ACTION_STOP_BLOCKED, CONFIDENCE_HIGH, "the page answers with a captcha$by")
+        "js_challenge" => (STRATEGY_JS, ACTION_RENDER_JS, CONFIDENCE_HIGH, "a JavaScript challenge$by must run in a real browser before the page shows")
+        "rate_limited" => (STRATEGY_RESIDENTIAL, ACTION_SLOW_DOWN, CONFIDENCE_HIGH, "rate limited$by: spread requests over more IPs or slow down")
+        "country_blocked" => (STRATEGY_RESIDENTIAL, ACTION_RESIDENTIAL_PROXY, CONFIDENCE_MEDIUM, "blocked for this country$by: an IP in another country may pass")
+        "browser_signature" => (STRATEGY_JS, ACTION_RENDER_JS, CONFIDENCE_MEDIUM, "this client's browser signature is refused$by: a real browser may pass")
+        "ip_banned" => (STRATEGY_RESIDENTIAL, ACTION_RESIDENTIAL_PROXY, CONFIDENCE_HIGH, "this IP is banned$by: a residential IP may pass")
+        "firewall_rule" => (STRATEGY_RESIDENTIAL, ACTION_RESIDENTIAL_PROXY, CONFIDENCE_MEDIUM, "a firewall rule refuses this request$by: a residential IP may pass")
+        _ => (STRATEGY_RESIDENTIAL, ACTION_RESIDENTIAL_PROXY, CONFIDENCE_MEDIUM, "access denied$by: a datacenter IP is likely refused, a residential one may pass")
+    }
+    finalize(strategy, action, confidence, evidence, [reason_text])
 }
 
 /// How to scrape the page: the platform's API, a static fetch, JS rendering, a residential IP, or
@@ -55,30 +107,47 @@ pub fn decide(r: Report) -> Verdict { fold_engines(r, decide_page(r)) }
 priv fn decide_page(r: Report) -> Verdict {
     if r.blocked { return blocked_verdict(r) }
     let strategy = STRATEGY_STATIC
+    let action = ACTION_STATIC
+    let confidence = CONFIDENCE_HIGH
     let reasons: Vec<str> = []
+    let evidence: Vec<Evidence> = [ev("status", "${r.status}")]
     let has_data = match r.embedded_data { .Some(e) => e.detected, .None => false }
     let has_api = match r.api { .Some(a) => !a.endpoints.is_empty(), .None => false }
     if r.js_required is .Some(true) {
+        push_ev(mut evidence, "js_required", "true")
         if has_data {
             let kinds: Vec<str> = match r.embedded_data { .Some(e) => [s.kind.clone() for s in e.sources], .None => [] }
             reasons.push("the page is drawn by JavaScript, but its data is embedded (${std.text.join(kinds, ", ")})")
+            for k in kinds { push_ev(mut evidence, "embedded_data", k.clone()) }
         } else if has_api {
             reasons.push("the page is drawn by JavaScript, but its API can be called directly")
+            if r.api is .Some(a) { for ep in a.endpoints { push_ev(mut evidence, "api_endpoint", ep.clone()) } }
         } else {
             strategy = STRATEGY_JS
+            action = ACTION_RENDER_JS
+            confidence = CONFIDENCE_MEDIUM
             reasons.push("the page is drawn by JavaScript and holds no embedded data")
         }
+    } else if r.js_required is .Some(false) {
+        push_ev(mut evidence, "js_required", "false")
     }
     if r.platform_api is .Some(p) {
+        push_ev(mut evidence, "platform", p.platform.clone())
         let working: Vec<PlatformEndpoint> = [e.clone() for e in p.endpoints if e.works]
         if !working.is_empty() {
             strategy = STRATEGY_API
+            action = ACTION_PLATFORM_API
+            confidence = CONFIDENCE_HIGH
             // The shortcut goes first: it makes the rest of the page's facts matter less.
             let first: Vec<str> = ["use ${working[0].label} at ${path_only(working[0].url)}: it answers with JSON, no scraping needed"]
+            for e in working { push_ev(mut evidence, "platform_endpoint", e.url.clone()) }
             for x in reasons { first.push(x.clone()) }
             reasons = first
         } else {
-            for e in p.endpoints { reasons.push("${p.platform} detected, but ${e.label} ${e.problem ?? "did not work"}") }
+            for e in p.endpoints {
+                reasons.push("${p.platform} detected, but ${e.label} ${e.problem ?? "did not work"}")
+                push_ev(mut evidence, "platform_endpoint_failed", e.url.clone())
+            }
             for n in p.notes { reasons.push(n.clone()) }
         }
     }
@@ -86,8 +155,11 @@ priv fn decide_page(r: Report) -> Verdict {
         let at = path_only(spec.url ?? "")
         let version = match spec.version { .Some(v) => " (OpenAPI $v)", .None => "" }
         let lead = "use the documented API: an OpenAPI spec answers at $at$version, no scraping needed"
+        push_ev(mut evidence, "openapi", spec.url ?? "")
         if strategy != STRATEGY_API {
             strategy = STRATEGY_API
+            action = ACTION_PLATFORM_API
+            confidence = CONFIDENCE_HIGH
             let first: Vec<str> = [lead]
             for x in reasons { first.push(x.clone()) }
             reasons = first
@@ -99,36 +171,53 @@ priv fn decide_page(r: Report) -> Verdict {
         let to = match c.target { .Some(t) => t.clone(), .None => "an address its script works out" }
         let how = if c.kind == "meta_refresh" { "a meta refresh${match c.delay_s { .Some(d) => " after ${show_delay(d)} s", .None => "" }}" } else { "JavaScript" }
         let lead = "this page is a bounce: it sends the browser to $to by $how${if c.target.is_some() { ", so fetch that address instead" } else { "" }}"
+        push_ev(mut evidence, "client_redirect", c.kind.clone())
+        if c.target is .Some(t) { push_ev(mut evidence, "redirect_target", t) }
         let first: Vec<str> = [lead]
         for x in reasons { first.push(x.clone()) }
         reasons = first
         // Without a written target, only a browser finds where it goes.
-        if c.target.is_none() && strategy == STRATEGY_STATIC { strategy = STRATEGY_JS }
+        if c.target.is_none() && strategy == STRATEGY_STATIC { strategy = STRATEGY_JS; action = ACTION_RENDER_JS; confidence = CONFIDENCE_MEDIUM }
+        else if c.target.is_some() && strategy == STRATEGY_STATIC { action = ACTION_FETCH_TARGET; confidence = CONFIDENCE_HIGH }
     }
     if r.antibot.name is .Some(name) {
+        push_ev(mut evidence, "antibot", name.clone())
         if STRICT_ANTIBOTS.any({ s => s == name }) {
-            if strategy != STRATEGY_API { strategy = STRATEGY_RESIDENTIAL }
+            if strategy != STRATEGY_API { strategy = STRATEGY_RESIDENTIAL; action = ACTION_RESIDENTIAL_PROXY; confidence = CONFIDENCE_MEDIUM }
             reasons.push("$name checks every client: this page passed, but datacenter IPs at volume are likely to be challenged")
         } else {
             reasons.push("$name is present but did not block this request")
         }
     }
     if r.login_wall is .Some(lw) && lw.detected {
+        push_ev(mut evidence, "login_wall", lw.kind ?? "login")
+        action = ACTION_PROVIDE_COOKIES
+        if confidence == CONFIDENCE_HIGH { confidence = CONFIDENCE_MEDIUM }
         reasons.push("a login is required (${lw.kind ?? "login"})")
     }
     if r.side_rate_limited {
+        push_ev(mut evidence, "side_rate_limited", "true")
+        if action == ACTION_STATIC || action == ACTION_FETCH_TARGET { action = ACTION_SLOW_DOWN }
         reasons.push("the site answered 429 to robots.txt or a sitemap, so sitescry stopped asking: pace your requests")
     }
     if r.retry is .Some(rt) {
+        push_ev(mut evidence, "retry_status", "${rt.status}")
+        if action == ACTION_STATIC || action == ACTION_FETCH_TARGET { action = ACTION_SLOW_DOWN }
         reasons.push("the page answered ${rt.status} first and loaded after a ${rt.waited_ms} ms wait: pace your requests")
     }
     if r.rate_limit.detected {
+        push_ev(mut evidence, "rate_limit", "detected")
+        if action == ACTION_STATIC || action == ACTION_FETCH_TARGET { action = ACTION_SLOW_DOWN }
         reasons.push("the site sends rate limit headers${match r.rate_limit.limit { .Some(l) => " (limit $l)", .None => "" }}")
     }
     if r.robots_txt is .Some(rb) && rb.allowed is .Some(false) {
         let what = match rb.path { .Some(p) => p.clone(), .None => "this path" }
+        push_ev(mut evidence, "robots_disallowed", what.clone())
+        if action == ACTION_STATIC { action = ACTION_RESPECT_ROBOTS }
         reasons.push("robots.txt disallows $what${match rb.rule { .Some(rule) => " ($rule)", .None => "" }}")
     }
     if strategy == STRATEGY_STATIC && reasons.is_empty() { reasons.push("plain HTML with no protection in the way") }
-    Verdict { strategy, reasons }
+    // Keep action consistent with strategy when no override applied.
+    if action == ACTION_STATIC && strategy != STRATEGY_STATIC { action = action_for(strategy) }
+    finalize(strategy, action, confidence, evidence, reasons)
 }

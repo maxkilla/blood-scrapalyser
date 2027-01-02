@@ -277,16 +277,25 @@ pub fn fold_engines(r: Report, page: Verdict) -> Verdict {
     if found.is_empty() { return page.clone() }
     let b = found[0].clone()
     let strategy = page.strategy.clone()
+    let action = page.action.clone()
+    let confidence = page.confidence.clone()
+    let evidence: Vec<Evidence> = [e.clone() for e in page.evidence]
     let reasons: Vec<str> = []
+    evidence.push(Evidence { kind: "browser_status", value: "${b.status}" })
     if b.passed {
         if r.blocked {
             strategy = STRATEGY_JS
+            action = ACTION_RENDER_JS
+            confidence = CONFIDENCE_HIGH
             reasons.push("Chrome loaded the page (${b.status}) where the plain fetch was refused (${r.status}): scrape it with a real browser")
             for x in page.reasons { reasons.push("plain fetch: $x") }
             if r.antibot.name is .Some(name) && STRICT_ANTIBOTS.any({ s => s == name }) {
                 reasons.push("$name checks every client, so Chrome may be challenged too at volume from one IP")
+                confidence = CONFIDENCE_MEDIUM
             }
         } else if strategy == STRATEGY_JS {
+            confidence = CONFIDENCE_HIGH
+            action = ACTION_RENDER_JS
             reasons.push("Chrome rendered the page (${b.status})")
             for x in page.reasons { reasons.push(x.clone()) }
         } else {
@@ -297,19 +306,27 @@ pub fn fold_engines(r: Report, page: Verdict) -> Verdict {
         // Chrome never got the page: nothing was learned about the site.
         for x in page.reasons { reasons.push(x.clone()) }
         reasons.push("the browser pass did not run: ${b.note ?? "it failed"}")
+        evidence.push(Evidence { kind: "browser_error", value: b.note ?? "failed" })
+        confidence = CONFIDENCE_LOW
     } else if r.blocked || strategy == STRATEGY_JS {
         let why = match b.blocking { .Some(x) => x.clone(), .None => b.note ?? "it did not load" }
         if b.blocking is .Some("captcha") {
             strategy = STRATEGY_BLOCKED
+            action = ACTION_STOP_BLOCKED
+            confidence = CONFIDENCE_HIGH
             reasons.push("Chrome got a captcha too (${b.status}): a person has to solve it")
         } else {
             strategy = STRATEGY_RESIDENTIAL
+            action = ACTION_RESIDENTIAL_PROXY
+            confidence = CONFIDENCE_HIGH
             reasons.push("Chrome was refused too (${b.status}, $why): from this IP even a real browser fails, so try another IP")
         }
+        evidence.push(Evidence { kind: "browser_blocked", value: why.clone() })
         for x in page.reasons { reasons.push("plain fetch: $x") }
     } else {
         for x in page.reasons { reasons.push(x.clone()) }
         reasons.push("Chrome did not load it (${b.status}, ${match b.blocking { .Some(x) => x.clone(), .None => b.note ?? "unknown" }}), though the plain fetch did")
+        confidence = CONFIDENCE_LOW
     }
     let apis: Vec<ObservedCall> = [c.clone() for c in r.observed_api if is_json_api(c)]
     if !apis.is_empty() && (strategy == STRATEGY_JS || strategy == STRATEGY_RESIDENTIAL) {
@@ -321,8 +338,9 @@ pub fn fold_engines(r: Report, page: Verdict) -> Verdict {
         }
         let replay = if keys.is_empty() { "" } else { "; a direct call has to send the public keys the page itself sends (${std.text.join(keys, ", ")})" }
         reasons.push("in Chrome the page called ${plural_calls(apis.len())} that answered JSON (${std.text.join(shown, ", ")}): calling those directly may skip the browser$replay")
+        for c in apis { evidence.push(Evidence { kind: "observed_json_api", value: c.url.clone() }) }
     }
-    Verdict { strategy, reasons }
+    Verdict { strategy, action, confidence, evidence, reasons }
 }
 
 priv fn plural_calls(n: u64) -> str { if n == 1 { "1 endpoint of its own" } else { "$n endpoints of its own" } }
